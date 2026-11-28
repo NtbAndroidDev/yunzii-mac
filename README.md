@@ -47,6 +47,16 @@ Because the app is only ad-hoc signed, macOS may block the first launch: right-c
 ./device-test.sh [image]  # end-to-end test on a USB-connected AL80 (writes to the keyboard)
 ```
 
+## Macros, knob and advanced keycodes
+
+- **Macros** (sidebar › Keyboard › Macro): pick a slot M0…Mn, add steps (*Type Text*, *Shortcut…*, *Tap / Hold / Release a key*, *Wait*), then **Write to Keyboard** (⌘S). To trigger a macro, assign it to a key in **Keymap › Special › M0…**.
+  Text is typed by the keyboard firmware, so it can only contain ASCII characters and is typed as on a US layout (no accented letters).
+  Macros can be exported to / imported from JSON. Steps the app cannot edit (16-bit keycodes written by other tools) are kept as they are.
+- **Knob**: in **Keymap**, the *Knob* row under the layout sets what turning left / right does on the current layer. Pressing the knob is the round key on the layout. The row only appears when the firmware exposes the VIA encoder map. Keymap backups include the knob settings.
+- **Advanced keycodes**: in **Keymap**, select a key and click **Advanced Code** to build a modifier combo (e.g. ⌘⇧4), Mod-Tap (tap = key, hold = modifier), Layer-Tap (tap = key, hold = layer) or a One-shot modifier.
+
+These use standard VIA commands (dynamic macros `0x0C`–`0x0F`, encoder `0x14`/`0x15`) and have not been tested on a physical AL80 yet. Reports are welcome.
+
 ## Supported keyboards
 
 | Model | Screen | Status |
