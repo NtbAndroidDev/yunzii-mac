@@ -1,0 +1,49 @@
+name: Release
+
+# Push a tag like v1.1 to build the app and publish it on the Releases page:
+#   git tag v1.1 && git push origin v1.1
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # build number = commit count
+
+      - name: Toolchain
+        run: swiftc --version
+
+      - name: Self-tests
+        run: ./test.sh
+
+      - name: Build app
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          ./build.sh
+
+      - name: Package DMG
+        run: ./tools/make-dmg.sh
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yunzii-for-Mac
+          path: build/Yunzii-for-Mac.dmg
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/Yunzii-for-Mac.dmg \
+            --title "Yunzii for Mac $GITHUB_REF_NAME" \
+            --generate-notes \
+            --notes "Download **Yunzii-for-Mac.dmg** below. First launch: see [How to install](https://github.com/$GITHUB_REPOSITORY#download)."

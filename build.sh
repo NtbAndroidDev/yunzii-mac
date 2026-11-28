@@ -18,7 +18,7 @@ iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf build/AppIcon.iconset
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
 
-VERSION="1.0"
+VERSION="${VERSION:-1.0}"   # release builds pass VERSION from the git tag
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 YEAR=$(date +%Y)
 

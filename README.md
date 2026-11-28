@@ -1,7 +1,7 @@
 # Yunzii for Mac
 
-[![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](#requirements)
-[![Universal](https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-universal-555555)](#build)
+[![Latest release](https://img.shields.io/github/v/release/NtbAndroidDev/yunzii-mac?label=download)](https://github.com/NtbAndroidDev/yunzii-mac/releases/latest) [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](#requirements)
+[![Universal](https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-universal-555555)](#build-from-source)
 [![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white)](Sources)
 [![Languages](https://img.shields.io/badge/i18n-vi%20%7C%20en%20%7C%20zh%20%7C%20ja%20%7C%20ko-2b7bb9)](#translations)
 [![Tested on AL80](https://img.shields.io/badge/tested%20on-YUNZII%20AL80-ff6f3c)](#supported-keyboards)
@@ -28,6 +28,27 @@ YUNZII only ships its companion software for Windows. This app fills that gap on
   </tr>
 </table>
 
+## Download
+
+**[⬇️ Download Yunzii for Mac (.dmg)](https://github.com/NtbAndroidDev/yunzii-mac/releases/latest/download/Yunzii-for-Mac.dmg)**: works on Apple Silicon and Intel Macs running macOS 13 or later. Older versions are on the [Releases](https://github.com/NtbAndroidDev/yunzii-mac/releases) page.
+
+1. Open the downloaded **Yunzii-for-Mac.dmg** and drag **Yunzii for Mac** onto the **Applications** folder.
+2. Open **Yunzii for Mac** from Applications. macOS will say it *cannot verify the developer*. Click **Done** (do not move it to the Bin).
+3. Open **System Settings › Privacy & Security**, scroll down to the message about *Yunzii for Mac* and click **Open Anyway**, then confirm with your password or Touch ID.
+4. Plug the keyboard in with a **USB cable** (wired mode).
+
+You only need to do steps 2–3 once. macOS shows this warning because the app is free and not signed with a paid Apple Developer certificate. The full source code is in this repository.
+
+<details>
+<summary>Prefer the Terminal?</summary>
+
+After dragging the app into Applications, this removes the download quarantine flag so it opens directly:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Yunzii for Mac.app"
+```
+</details>
+
 ## Features
 
 - **Screen upload**: send static images and animated GIFs to the keyboard's LCD, with fit/crop and rotation options and a live screen mockup
@@ -48,10 +69,10 @@ YUNZII only ships its companion software for Windows. This app fills that gap on
 ## Requirements
 
 - macOS 13 Ventura or later (Apple Silicon or Intel)
-- Xcode Command Line Tools (`xcode-select --install`)
 - A YUNZII keyboard connected over **USB** (the screen cannot be updated over Bluetooth or 2.4 GHz)
+- To build from source: Xcode Command Line Tools (`xcode-select --install`)
 
-## Build
+## Build from source
 
 ```sh
 ./build.sh
@@ -61,7 +82,15 @@ open "build/Yunzii for Mac.app"
 `build.sh` compiles a universal (arm64 + x86_64) binary with `swiftc` and ad-hoc signs it. No Xcode project is needed.
 The app icon is drawn in code by [`tools/make-icon.swift`](tools/make-icon.swift) on every build, and the build number (`CFBundleVersion`) is the git commit count.
 
-Because the app is only ad-hoc signed, macOS may block the first launch: right-click the app and choose **Open**.
+A locally built app runs without the Gatekeeper warning, because it was not downloaded.
+
+### Releasing
+
+`./tools/make-dmg.sh` packages the built app into `build/Yunzii-for-Mac.dmg`. Pushing a version tag builds and publishes a release automatically through [GitHub Actions](.github/workflows/release.yml), with the version number taken from the tag:
+
+```sh
+git tag v1.1 && git push origin v1.1
+```
 
 ## Tests
 
