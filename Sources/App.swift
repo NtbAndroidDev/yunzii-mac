@@ -63,9 +63,9 @@ struct AppCommands: Commands {
 }
 
 enum AppTab: CaseIterable {
-    case send, library, history, lighting, keymap
-    var title: String { ["Gửi ảnh", "Thư viện", "Lịch sử", "Đèn RGB", "Keymap"][AppTab.allCases.firstIndex(of: self)!] }
-    var icon: String { ["photo", "square.grid.2x2", "clock.arrow.circlepath", "lightbulb", "keyboard"][AppTab.allCases.firstIndex(of: self)!] }
+    case send, library, history, lighting, keymap, device
+    var title: String { ["Gửi ảnh", "Thư viện", "Lịch sử", "Đèn RGB", "Keymap", "Thiết bị"][AppTab.allCases.firstIndex(of: self)!] }
+    var icon: String { ["photo", "square.grid.2x2", "clock.arrow.circlepath", "lightbulb", "keyboard", "info.circle"][AppTab.allCases.firstIndex(of: self)!] }
 }
 
 
@@ -95,6 +95,7 @@ struct ContentView: View {
                 HistoryView().tabItem { Label(AppTab.history.title, systemImage: AppTab.history.icon) }.tag(2)
                 LightingView().tabItem { Label(AppTab.lighting.title, systemImage: AppTab.lighting.icon) }.tag(3)
                 KeymapView().tabItem { Label(AppTab.keymap.title, systemImage: AppTab.keymap.icon) }.tag(4)
+                DeviceInfoView().tabItem { Label(AppTab.device.title, systemImage: AppTab.device.icon) }.tag(5)
             }
             .padding(.top, 6)
             Divider()
@@ -149,7 +150,9 @@ struct ContentView: View {
                         .labelsHidden()
                         .fixedSize()
                     } else {
-                        Text(d.name).font(.headline)
+                        Button { model.tab = 5 } label: { Text(d.name).font(.headline) }
+                            .buttonStyle(.plain)
+                            .help("Xem thông tin bàn phím (⌘6)")
                     }
                     Text("màn \(d.size.w)×\(d.size.h)")
                         .font(.caption).foregroundStyle(.secondary)

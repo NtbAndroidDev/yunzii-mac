@@ -78,6 +78,7 @@ struct DeviceTest {
                 model.resend(item, device: dev)
                 R.check(R.pump(60) { !model.busy } && model.status == "Đã gửi ảnh lên bàn phím", "gửi lại: \(model.status)")
                 R.check(store.item(item.id)?.uploads == 2, "bộ đếm số lần gửi = 2")
+                store.delete(item.id)   // don't leave test copies in the real library
             }
         }
 

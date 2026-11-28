@@ -438,14 +438,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Rough upload duration, measured on an AL80: ~5.5 ms per 56-byte packet plus the firmware pauses.
+    /// Upload duration measured on an AL80 with pipelined transfers: ~1 ms per 56-byte packet,
+    /// plus the firmware's own pauses (3 s every 16 animation frames, like the official tool).
     func estimatedSeconds(device: LCDDevice?) -> Double {
         guard let first = preview.first else { return 0 }
         let packets = Double(first.rgb565.count) / Double(LCD.chunk)
-        if kind == .picture { return packets * 0.0055 + 0.6 }
+        if kind == .picture { return packets * 0.0012 + 0.5 }
         let n = Double(preview.count)
-        let chunks = (Double(first.rgb565.count) / 1024).rounded(.up)
-        return n * (packets * 0.0055 + chunks * 0.03 + 0.05) + (n / 16).rounded(.up) * 3.0
+        return n * (packets * 0.0012 + 0.18) + (n / 16).rounded(.up) * 3.0
     }
 
     /// Remaining time during an upload, extrapolated from progress so far.

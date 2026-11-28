@@ -109,14 +109,26 @@ final class LCDDevice: @unchecked Sendable {
 
     deinit { inBuf.deallocate() }
 
+    // Pipelined transfers: acks for `collectOp` are recorded by offset instead of queued.
+    private var collectOp: UInt8?
+    private var acked = Set<Int>()
+    /// Send data packets back-to-back and verify the acks afterwards (like the Windows tool, but checked).
+    var pipelined = true
+
     private func received(_ r: [UInt8]) {
-        cond.lock(); replies.append(r); cond.signal(); cond.unlock()
+        cond.lock()
+        if let op = collectOp, r.count >= 7, r[0] == op {
+            if r[6] == 0x55 { acked.insert(Int(r[1]) | Int(r[2]) << 8) }   // 0x55 = OK
+        } else {
+            replies.append(r)
+        }
+        cond.signal()
+        cond.unlock()
     }
 
     // MARK: transport
 
-    private func xfer(op: UInt8, offset: Int, chunk: ArraySlice<UInt8>, lenByte: Int) throws {
-        if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+    private func packet(op: UInt8, offset: Int, chunk: ArraySlice<UInt8>, lenByte: Int) -> [UInt8] {
         var buf = [UInt8](repeating: 0, count: LCD.reportLen)
         buf[0] = op
         buf[1] = UInt8(offset & 0xFF)
@@ -126,10 +138,29 @@ final class LCDDevice: @unchecked Sendable {
         let s = buf.reduce(0) { ($0 + Int($1)) & 0xFFFF }
         buf[4] = UInt8(s & 0xFF)
         buf[5] = UInt8((s >> 8) & 0xFF)
-        if verbose { log("> " + buf.map { String(format: "%02x", $0) }.joined()) }
+        return buf
+    }
 
+    /// Writes one report, retrying while the firmware is busy writing flash.
+    private func write(_ buf: [UInt8]) throws {
         // Same framing as hidapi on macOS: report ID 0 is not part of the buffer.
         let report = reportID == 0 ? buf : [reportID] + buf
+        var res: IOReturn = kIOReturnError
+        for _ in 0..<20 {
+            res = report.withUnsafeBufferPointer {
+                IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(reportID), $0.baseAddress!, $0.count)
+            }
+            if res == kIOReturnSuccess { return }
+            trace(String(format: "write failed 0x%08x", res))
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        throw LCDError(message: String(format: "Ghi HID thất bại (0x%08x)", res))
+    }
+
+    private func xfer(op: UInt8, offset: Int, chunk: ArraySlice<UInt8>, lenByte: Int) throws {
+        if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+        let buf = packet(op: op, offset: offset, chunk: chunk, lenByte: lenByte)
+        if verbose { log("> " + buf.map { String(format: "%02x", $0) }.joined()) }
 
         // If a reply goes missing (firmware busy with flash), resend the same packet:
         // it carries its own offset, so a resend just rewrites the same bytes.
@@ -139,19 +170,7 @@ final class LCDDevice: @unchecked Sendable {
                 if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
             }
             cond.lock(); replies.removeAll(); cond.unlock()
-
-            var res: IOReturn = kIOReturnError
-            for _ in 0..<20 {   // firmware ignores writes briefly while busy writing flash
-                res = report.withUnsafeBufferPointer {
-                    IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(reportID), $0.baseAddress!, $0.count)
-                }
-                if res == kIOReturnSuccess { break }
-                trace(String(format: "write failed 0x%08x", res))
-                Thread.sleep(forTimeInterval: 0.25)
-            }
-            if res != kIOReturnSuccess {
-                throw LCDError(message: String(format: "Ghi HID thất bại (0x%08x)", res))
-            }
+            try write(buf)
             trace("> " + hex(buf.prefix(12)))
             if waitReply(op: buf[0], offLo: buf[1], timeout: attempt == 0 ? 2.0 : 3.0) { return }
         }
@@ -182,7 +201,7 @@ final class LCDDevice: @unchecked Sendable {
         ringLock.lock()
         ring.append("\(Date().timeIntervalSince1970) \(s)")
         if ring.count > 60 { ring.removeFirst(ring.count - 60) }
-        let isEvent = s.hasPrefix("timeout") || s.hasPrefix("write failed")
+        let isEvent = s.hasPrefix("timeout") || s.hasPrefix("write failed") || s.hasPrefix("pipelined")
         let dump = isEvent ? ring.joined(separator: "\n") + "\n---\n" : nil
         ringLock.unlock()
         if let dump { appendLog(dump) }
@@ -224,11 +243,52 @@ final class LCDDevice: @unchecked Sendable {
 
     func send(_ op: UInt8, _ data: [UInt8]) throws {
         let n = max(1, (data.count + LCD.chunk - 1) / LCD.chunk)
+        if pipelined && op == LCD.opData && n > 4 { return try sendPipelined(op, data, n) }
         for i in 0..<n {
             let off = i * LCD.chunk
             let end = min(off + LCD.chunk, data.count)
             let last = i == n - 1
             try xfer(op: op, offset: off, chunk: data[off..<end], lenByte: last ? data.count - off : LCD.chunk)
+        }
+    }
+
+    /// Writes every packet back-to-back, then checks that each offset was acked (status 0x55);
+    /// packets without an ack are resent one by one with the normal wait-for-ack path.
+    private func sendPipelined(_ op: UInt8, _ data: [UInt8], _ n: Int) throws {
+        var parts: [(off: Int, chunk: ArraySlice<UInt8>, len: Int)] = []
+        for i in 0..<n {
+            let off = i * LCD.chunk
+            let end = min(off + LCD.chunk, data.count)
+            parts.append((off, data[off..<end], i == n - 1 ? data.count - off : LCD.chunk))
+        }
+        cond.lock(); acked.removeAll(); replies.removeAll(); collectOp = op; cond.unlock()
+        var stopCollecting = true
+        defer { if stopCollecting { cond.lock(); collectOp = nil; cond.unlock() } }
+
+        for p in parts {
+            if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+            try write(packet(op: op, offset: p.off, chunk: p.chunk, lenByte: p.len))
+        }
+        let want = Set(parts.map(\.off))
+        // Wait until every ack is in, or until acks stop arriving for 250 ms (max 2 s).
+        let hardStop = Date().addingTimeInterval(2.0)
+        cond.lock()
+        var lastCount = -1, lastChange = Date()
+        while !want.isSubset(of: acked) {
+            if acked.count != lastCount { lastCount = acked.count; lastChange = Date() }
+            let idleStop = lastChange.addingTimeInterval(0.25)
+            if !cond.wait(until: min(idleStop, hardStop)) && (Date() >= idleStop || Date() >= hardStop) && acked.count == lastCount { break }
+        }
+        let missing = want.subtracting(acked)
+        collectOp = nil
+        cond.unlock()
+        stopCollecting = false
+
+        if !missing.isEmpty {
+            trace("pipelined: \(missing.count)/\(n) packets without ack, resending")
+            for p in parts where missing.contains(p.off) {
+                try xfer(op: op, offset: p.off, chunk: p.chunk, lenByte: p.len)
+            }
         }
     }
 
@@ -282,6 +342,71 @@ final class LCDDevice: @unchecked Sendable {
         if Keycodes.isBlocked(code) { throw LCDError(message: "Mã phím này bị chặn để tránh làm hỏng bàn phím") }
         let r = try viaRequest([0x05, UInt8(layer), UInt8(row), UInt8(col), UInt8(code >> 8), UInt8(code & 0xFF)])
         if r[0] != 0x05 { throw LCDError(message: "Bàn phím từ chối ghi keymap") }
+    }
+
+    // MARK: device information
+
+    struct Info: Equatable {
+        var manufacturer = "", product = ""
+        var vendorID = 0, productID = 0, firmware = 0
+        var transport = ""
+        var viaProtocol = 0, layers = 0, macroCount = 0, macroBuffer = 0
+        var uptimeMs: UInt32 = 0
+        var readAt = Date()
+
+        /// bcdDevice 0x0119 -> "1.19"
+        var firmwareText: String { String(format: "%X.%02X", firmware >> 8, firmware & 0xFF) }
+    }
+
+    func readInfo() throws -> Info {
+        func prop<T>(_ k: String) -> T? { IOHIDDeviceGetProperty(device, k as CFString) as? T }
+        var i = Info()
+        i.manufacturer = prop(kIOHIDManufacturerKey) ?? ""
+        i.product = prop(kIOHIDProductKey) ?? name
+        i.vendorID = prop(kIOHIDVendorIDKey) ?? 0
+        i.productID = pid
+        i.firmware = prop(kIOHIDVersionNumberKey) ?? 0
+        i.transport = prop(kIOHIDTransportKey) ?? "USB"
+        let v = try viaRequest([0x01])
+        i.viaProtocol = Int(v[1]) << 8 | Int(v[2])
+        i.layers = try layerCount()
+        let mc = try viaRequest([0x0C])
+        if mc[0] == 0x0C { i.macroCount = Int(mc[1]) }
+        let mb = try viaRequest([0x0D])
+        if mb[0] == 0x0D { i.macroBuffer = Int(mb[1]) << 8 | Int(mb[2]) }
+        i.uptimeMs = try uptime()
+        i.readAt = Date()
+        return i
+    }
+
+    /// Milliseconds since the keyboard powered up (VIA id_uptime).
+    func uptime() throws -> UInt32 {
+        let r = try viaRequest([0x02, 0x01])
+        guard r[0] == 0x02, r.count >= 6 else { return 0 }
+        return UInt32(r[2]) << 24 | UInt32(r[3]) << 16 | UInt32(r[4]) << 8 | UInt32(r[5])
+    }
+
+    /// Currently pressed switches, as a set of "row*cols+col" (VIA id_switch_matrix_state).
+    func pressedKeys(rows: Int, cols: Int) throws -> Set<Int> {
+        let r = try viaRequest([0x02, 0x03, 0x00], timeout: 0.3)
+        guard r[0] == 0x02, r[1] == 0x03 else { return [] }
+        return LCDDevice.parseMatrix(r, rows: rows, cols: cols)
+    }
+
+    /// QMK reply: [02 03 offset row0... ] with ceil(cols/8) bytes per row, most significant byte first.
+    static func parseMatrix(_ r: [UInt8], rows: Int, cols: Int) -> Set<Int> {
+        let per = (cols + 7) / 8
+        var out = Set<Int>()
+        for row in 0..<rows {
+            var v = 0
+            for b in 0..<per {
+                let idx = 3 + row * per + b
+                guard idx < r.count else { return out }
+                v = v << 8 | Int(r[idx])
+            }
+            for c in 0..<cols where v & (1 << c) != 0 { out.insert(row * cols + c) }
+        }
+        return out
     }
 
     // MARK: commands
@@ -338,12 +463,10 @@ final class LCDDevice: @unchecked Sendable {
             try send(LCD.opData, LCD.inner(16, 3, [2, t, UInt8(i)]))
             Thread.sleep(forTimeInterval: i % 16 == 0 ? 3.0 : 0.03)
             try send(LCD.opData, hdr17)
-            var off = 0
-            while off < frame.count {
-                try send(LCD.opData, Array(frame[off..<min(off + 1024, frame.count)]))
-                Thread.sleep(forTimeInterval: 0.03)
-                off += 1024
-            }
+            Thread.sleep(forTimeInterval: 0.01)
+            // Same pacing as the official tool: the whole frame in one message, then 10 ms.
+            try send(LCD.opData, frame)
+            Thread.sleep(forTimeInterval: 0.01)
         }
         progress(frames.count, frames.count)
         try send(LCD.opData, LCD.inner(18, 2, [t, UInt8(frames.count)]))

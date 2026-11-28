@@ -72,6 +72,7 @@ struct SelfTest {
             textTests()
             keycodeTests()
             layoutTests()
+            deviceInfoTests()
             modelTests()
             storeTests()
         }
@@ -235,6 +236,22 @@ struct SelfTest {
         T.check(all.contains { $0.code == 0x5223 }, "layer category has MO3 for 4 layers")
         T.check(!all.contains { $0.code == 0x5224 }, "no MO4 when only 4 layers")
         T.check(all.allSatisfy { !$0.title.isEmpty }, "every entry has a description")
+    }
+
+    // MARK: device info parsing
+
+    @MainActor static func deviceInfoTests() {
+        T.begin("Thông tin thiết bị")
+        // row 0 col 0 (Esc) and row 2 col 14 pressed: 2 bytes per row, MSB first, after [02 03 offset]
+        var r = [UInt8](repeating: 0, count: 32)
+        r[0] = 0x02; r[1] = 0x03
+        r[3] = 0x00; r[4] = 0x01                 // row 0 = 0x0001 -> col 0
+        r[3 + 2 * 2] = 0x40; r[4 + 2 * 2] = 0x00 // row 2 = 0x4000 -> col 14
+        T.eq(LCDDevice.parseMatrix(r, rows: 6, cols: 15), [0, 2 * 15 + 14], "matrix bits → keys")
+        T.eq(LCDDevice.parseMatrix([0x02, 0x03, 0x00], rows: 6, cols: 15), [], "short reply → nothing pressed")
+        var info = LCDDevice.Info()
+        info.firmware = 0x0119
+        T.eq(info.firmwareText, "1.19", "bcdDevice formatting")
     }
 
     // MARK: layout
