@@ -7,6 +7,7 @@
 [![Tested on AL80](https://img.shields.io/badge/tested%20on-YUNZII%20AL80-ff6f3c)](#supported-keyboards)
 [![Last commit](https://img.shields.io/github/last-commit/NtbAndroidDev/yunzii-mac)](https://github.com/NtbAndroidDev/yunzii-mac/commits/main)
 [![Unofficial](https://img.shields.io/badge/status-unofficial-lightgrey)](#yunzii-for-mac)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/ntb1nh)
 
 Unofficial native macOS app for **YUNZII** keyboards with a built-in LCD screen (tested on the **AL80**).
 YUNZII only ships its companion software for Windows. This app fills that gap on macOS.
@@ -138,3 +139,9 @@ To add a language, merge its table, then add it to `LANGS` in `tools/l10n.py`, `
 ## How it works
 
 The keyboard exposes a vendor HID interface (usage page `0xFF60`, usage `0x61`). Images are converted to RGB565 and sent in 1 KB banks of 63-byte reports, each acknowledged by the keyboard, with the same pacing as the official Windows tool. See [`Sources/Protocol.swift`](Sources/Protocol.swift).
+
+## Support
+
+If this app saves you from booting Windows just to change your keyboard screen, you can buy me a coffee ☕
+
+<a href="https://buymeacoffee.com/ntb1nh"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" height="40"></a>
