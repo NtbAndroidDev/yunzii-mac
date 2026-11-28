@@ -97,6 +97,9 @@ struct LightingSection: View {
     @State private var colorToken = 0
     @State private var synced = false
 
+    /// Hues for the quick colour row (-1 = white).
+    static let swatches: [Double] = [0, 0.07, 0.15, 0.33, 0.5, 0.6, 0.75, 0.88, -1]
+
     var body: some View {
         Section(title) {
             HStack {
@@ -118,7 +121,19 @@ struct LightingSection: View {
                 }
                 Text("\(Int(speed * 100 / 255))%").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
-            ColorPicker("Màu", selection: $color, supportsOpacity: false)
+            LabeledContent("Màu nhanh") {
+                HStack(spacing: 6) {
+                    ForEach(Array(Self.swatches.enumerated()), id: \.offset) { _, h in
+                        let c = h < 0 ? Color.white : Color(hue: h, saturation: 1, brightness: 1)
+                        Button { color = c } label: {
+                            Circle().fill(c).frame(width: 18, height: 18)
+                                .overlay(Circle().strokeBorder(Color.secondary.opacity(0.5)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            ColorPicker("Màu tuỳ chọn", selection: $color, supportsOpacity: false)
                 .onChange(of: color) { c in
                     guard synced else { return }
                     colorToken += 1
@@ -145,10 +160,14 @@ struct LightingSection: View {
 
     private func send(_ v: UInt8, _ data: [UInt8], _ apply: @escaping (inout LCDDevice.Lighting) -> Void) {
         let ch = channel
-        model.via(watcher.device, { d in try d.setLighting(channel: ch, value: v, data) }) { r in
+        // The firmware rounds values to its own steps, so read the channel back after writing.
+        model.via(watcher.device, { d -> LCDDevice.Lighting? in
+            try d.setLighting(channel: ch, value: v, data)
+            return try d.readLighting(channel: ch)
+        }) { r in
             switch r {
-            case .success:
-                var n = value; apply(&n); onChange(n)
+            case .success(let actual):
+                if let actual { onChange(actual) } else { var n = value; apply(&n); onChange(n) }
             case .failure(let e):
                 model.status = "Lỗi đèn: \(e.localizedDescription)"
             }
@@ -173,6 +192,7 @@ struct KeymapView: View {
     @State private var loading = false
     @State private var backedUp = false
     @State private var restoreFrom: URL?
+    @State private var search = ""
 
     private var isAL80: Bool { watcher.device?.pid == LCD.al80PID }
 
@@ -219,6 +239,7 @@ struct KeymapView: View {
             }
         }
         .padding(16)
+        .frame(maxHeight: .infinity, alignment: .top)
         .onAppear { if codes.isEmpty && isAL80 { load() } }
         .onChange(of: watcher.device?.locationID) { _ in codes = []; selected = nil; if isAL80 { load() } }
         .confirmationDialog("Khôi phục keymap từ bản sao lưu?",
@@ -235,7 +256,7 @@ struct KeymapView: View {
 
     private var keyboard: some View {
         GeometryReader { geo in
-            let u = min(geo.size.width / AL80Layout.width, 52)
+            let u = geo.size.width / AL80Layout.width
             ZStack(alignment: .topLeading) {
                 ForEach(Array(AL80Layout.keys.enumerated()), id: \.offset) { i, k in
                     let code = codes[layer][i]
@@ -262,9 +283,10 @@ struct KeymapView: View {
                 }
             }
             .frame(width: AL80Layout.width * u, height: AL80Layout.height * u, alignment: .topLeading)
-            .frame(maxWidth: .infinity)
         }
-        .frame(height: 290)
+        .aspectRatio(AL80Layout.width / AL80Layout.height, contentMode: .fit)
+        .frame(maxWidth: 820)
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: key editor
@@ -286,14 +308,25 @@ struct KeymapView: View {
                         if let v = UInt16(t, radix: 16) { assign(v) } else { message = "Mã hex không hợp lệ" }
                     }
                 }
-                Picker("", selection: $category) {
-                    ForEach(Array(cats.enumerated()), id: \.offset) { Text($0.element.name).tag($0.offset) }
+                HStack {
+                    Picker("", selection: $category) {
+                        ForEach(Array(cats.enumerated()), id: \.offset) { Text($0.element.name).tag($0.offset) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(!search.isEmpty)
+                    TextField("Tìm mã phím", text: $search)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 150)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                let list = search.isEmpty
+                    ? cats[min(category, cats.count - 1)].entries
+                    : Array(Set(cats.flatMap(\.entries))).filter {
+                        $0.label.localizedCaseInsensitiveContains(search) || $0.title.localizedCaseInsensitiveContains(search)
+                    }.sorted { $0.code < $1.code }
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 6)], spacing: 6) {
-                        ForEach(cats[min(category, cats.count - 1)].entries) { e in
+                        ForEach(list) { e in
                             Button { assign(e.code) } label: {
                                 Text(e.label.isEmpty ? "∅" : e.label)
                                     .font(.system(size: 11, weight: .medium))

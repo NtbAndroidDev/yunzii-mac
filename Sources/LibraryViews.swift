@@ -119,7 +119,7 @@ struct LibraryCard: View {
                     } else if hover && frames.count > 1 {
                         PreviewPlayer(frames: frames, fps: item.fps)
                     } else {
-                        Image(decorative: frames[0], scale: 1).resizable().interpolation(.none)
+                        Image(decorative: frames[min(item.posterIndex, frames.count - 1)], scale: 1).resizable().interpolation(.none)
                     }
                 }
                 .aspectRatio(CGFloat(item.width) / CGFloat(item.height), contentMode: .fit)
@@ -140,8 +140,8 @@ struct LibraryCard: View {
             Text("\(item.targetTitle)\(item.isAnimation ? " · \(item.frameCount) khung · \(item.fps) fps" : "")")
                 .font(.caption2).foregroundStyle(.secondary)
             Text(item.uploads > 0
-                 ? "Gửi \(item.uploads) lần · \((item.lastUploaded ?? item.created).formatted(date: .abbreviated, time: .shortened))"
-                 : "Chưa gửi · \(item.created.formatted(date: .abbreviated, time: .shortened))")
+                 ? "Gửi \(item.uploads) lần · \(viDate(item.lastUploaded ?? item.created))"
+                 : "Chưa gửi · \(viDate(item.created))")
                 .font(.caption2).foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 Button("Gửi lại", action: onSend)
@@ -245,7 +245,7 @@ struct HistoryRow: View {
                 Text(entry.detail).font(.caption).foregroundStyle(entry.success ? Color.secondary : Color.red).lineLimit(1)
             }
             Spacer()
-            Text(entry.date.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
+            Text(viDate(entry.date, seconds: true)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             if let item {
                 Button("Gửi lại") { model.resend(item, device: watcher.device) }
                     .controlSize(.small)
@@ -253,7 +253,12 @@ struct HistoryRow: View {
             }
         }
         .padding(.vertical, 2)
-        .onAppear { if thumb == nil, let item { thumb = store.frames(for: item).first } }
+        .onAppear {
+            if thumb == nil, let item {
+                let f = store.frames(for: item)
+                thumb = f.isEmpty ? nil : f[min(item.posterIndex, f.count - 1)]
+            }
+        }
     }
 
     private var icon: String {

@@ -126,7 +126,7 @@ enum Renderer {
         let s = min(Double(box) / Double(img.width), Double(box) / Double(img.height), 1)
         let w = max(1, Int(Double(img.width) * s)), h = max(1, Int(Double(img.height) * s))
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return img }
         ctx.interpolationQuality = .medium
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
@@ -139,7 +139,7 @@ enum Renderer {
         let iw = img.width, ih = img.height
         let (w, h) = q % 2 == 1 ? (ih, iw) : (iw, ih)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return img }
         switch q {
         case 1: ctx.translateBy(x: 0, y: CGFloat(h)); ctx.rotate(by: -.pi / 2)
@@ -154,9 +154,9 @@ enum Renderer {
         let img = rotate(src, quarterTurns: o.rotation)
         let w = o.width, h = o.height
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                            space: CGColorSpaceCreateDeviceRGB(),
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.interpolationQuality = .high
         let iw = CGFloat(img.width), ih = CGFloat(img.height)

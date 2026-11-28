@@ -90,6 +90,8 @@ struct FrameStrip: View {
                 Text("· giới hạn \(model.frameLimit()), khung mờ sẽ bị bỏ").font(.caption).foregroundStyle(.orange)
             } else if hasSel {
                 Text("· chọn \(model.selection.count)").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("· bấm để chọn, ⌘/⇧ chọn nhiều, kéo để đổi thứ tự").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Group {
@@ -102,15 +104,22 @@ struct FrameStrip: View {
                 tool("trash", "Xoá khung chọn (⌫)", enabled: hasSel) { model.deleteSelected(device: dev) }
                     .keyboardShortcut(.delete, modifiers: [])
                 Divider().frame(height: 16)
-                tool("crop", "Chỉ giữ khung chọn", enabled: hasSel) { model.keepSelected(device: dev) }
-                tool("arrow.left.to.line", "Cắt bỏ mọi khung trước khung chọn đầu tiên", enabled: hasSel) { model.trimBefore(device: dev) }
-                tool("arrow.right.to.line", "Cắt bỏ mọi khung sau khung chọn cuối cùng", enabled: hasSel) { model.trimAfter(device: dev) }
-                tool("arrow.left.arrow.right", "Đảo ngược thứ tự", enabled: count > 1) { model.reverse(device: dev) }
-                tool("divide", "Bỏ bớt 1 nửa (giữ khung lẻ)", enabled: count > 1) { model.halve(device: dev) }
-                Divider().frame(height: 16)
-                Button { model.selectAll() } label: { Text("Chọn hết") }
-                    .keyboardShortcut("a", modifiers: .command)
+                Menu {
+                    Button("Chỉ giữ khung đã chọn") { model.keepSelected(device: dev) }.disabled(!hasSel)
+                    Button("Cắt bỏ phần trước khung chọn") { model.trimBefore(device: dev) }.disabled(!hasSel)
+                    Button("Cắt bỏ phần sau khung chọn") { model.trimAfter(device: dev) }.disabled(!hasSel)
+                    Divider()
+                    Button("Đảo ngược thứ tự") { model.reverse(device: dev) }.disabled(count < 2)
+                    Button("Bỏ bớt một nửa số khung") { model.halve(device: dev) }.disabled(count < 2)
+                    Divider()
+                    Button("Chọn tất cả") { model.selectAll() }
+                    Button("Bỏ chọn") { model.selection = [] }.disabled(!hasSel)
+                } label: { Label("Công cụ", systemImage: "wand.and.stars") }
+                .fixedSize()
+                .disabled(model.busy)
+                Button("") { model.selectAll() }.keyboardShortcut("a", modifiers: .command).hidden().frame(width: 0)
                 Button { model.appendWithPanel(device: dev) } label: { Label("Thêm file", systemImage: "plus") }
+                    .help("Thêm ảnh/GIF vào sau khung đang chọn (hoặc kéo thả file vào dải khung)")
             }
             .controlSize(.small)
         }

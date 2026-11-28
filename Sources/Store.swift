@@ -18,6 +18,8 @@ struct LibraryItem: Codable, Identifiable, Equatable {
     var lastUploaded: Date?
 
     var isAnimation: Bool { kind == "animation" }
+    /// Frame used as the still thumbnail (middle frame for animations, so scrolling text is visible).
+    var posterIndex: Int { isAnimation && frameCount > 2 ? frameCount / 2 : 0 }
     var targetTitle: String {
         isAnimation ? (AnimationTarget(rawValue: target)?.title ?? "Ảnh động") : "Ảnh tĩnh"
     }
@@ -65,8 +67,13 @@ final class Store: ObservableObject {
     private var cacheOrder: [UUID] = []
 
     private init() {
-        root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("AL80Screen", isDirectory: true)
+        // AL80_DATA_DIR lets tests/demo mode use a scratch folder instead of the real library.
+        if let dir = ProcessInfo.processInfo.environment["AL80_DATA_DIR"], !dir.isEmpty {
+            root = URL(fileURLWithPath: dir, isDirectory: true)
+        } else {
+            root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("AL80Screen", isDirectory: true)
+        }
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("items"), withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("keymap-backups"), withIntermediateDirectories: true)
         items = read("items.json") ?? []
@@ -243,4 +250,12 @@ final class Store: ObservableObject {
         dec.dateDecodingStrategy = .iso8601
         return try? dec.decode(KeymapBackup.self, from: data)
     }
+}
+
+/// Dates in Vietnamese, e.g. "28 thg 11, 14:35".
+func viDate(_ d: Date, seconds: Bool = false) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "vi_VN")
+    f.setLocalizedDateFormatFromTemplate(seconds ? "dMMMyyyy HH:mm:ss" : "dMMM HH:mm")
+    return f.string(from: d)
 }

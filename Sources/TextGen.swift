@@ -73,7 +73,7 @@ enum TextRenderer {
     private static func frame(_ s: TextSpec, w: Int, h: Int, str: NSAttributedString,
                               origin: CGPoint, size: CGSize, wrap: Bool, visible: Bool = true) -> CGImage {
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpaceCreateDeviceRGB(),
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let rect = CGRect(x: 0, y: 0, width: w, height: h)
         switch s.background {
@@ -81,7 +81,7 @@ enum TextRenderer {
             ctx.setFillColor(NSColor(s.bg1).cgColor)
             ctx.fill(rect)
         case .gradient:
-            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
                                colors: [NSColor(s.bg1).cgColor, NSColor(s.bg2).cgColor] as CFArray,
                                locations: [0, 1])!
             let a = CGFloat(s.angle) * .pi / 180
@@ -106,8 +106,26 @@ enum TextRenderer {
     }
 
     /// Builds all frames (at most `limit`). Must run on the main thread (AppKit text drawing).
-    static func frames(_ s: TextSpec, screen: (w: Int, h: Int), limit: Int) -> [CGImage] {
-        let (w, h) = canvas(s, screen: screen)
+    /// Shrinks the font so the longest word fits the width and wrapped text fits the height.
+    static func fitted(_ s: TextSpec, w: Int, h: Int) -> TextSpec {
+        guard s.motion != .left else { return s }
+        var t = s
+        for _ in 0..<12 {
+            let font = t.font.font(size: t.size, bold: t.bold)
+            let words = t.text.split(whereSeparator: { $0 == " " || $0 == "\n" })
+            let widest = words.map { NSAttributedString(string: String($0), attributes: [.font: font]).size().width }.max() ?? 0
+            let tall = t.motion == .up ? 0 : attributed(t).boundingRect(
+                with: CGSize(width: Double(w) - 6, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+            let scale = min((Double(w) - 6) / max(widest, 1), t.motion == .up ? 1 : (Double(h) - 4) / max(tall, 1))
+            if scale >= 1 || t.size <= 8 { break }
+            t.size = max(8, (t.size * scale * 0.97).rounded(.down))
+        }
+        return t
+    }
+
+    static func frames(_ spec: TextSpec, screen: (w: Int, h: Int), limit: Int) -> [CGImage] {
+        let (w, h) = canvas(spec, screen: screen)
+        let s = fitted(spec, w: w, h: h)
         let str = attributed(s)
         let wrap = s.motion != .left
         let ts: CGSize = wrap
