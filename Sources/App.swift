@@ -12,7 +12,8 @@ struct AL80ScreenApp: App {
             ContentView()
                 .environmentObject(watcher)
                 .environmentObject(model)
-                .frame(minWidth: 820, minHeight: 700)
+                .environmentObject(Store.shared)
+                .frame(minWidth: 860, minHeight: 740)
         }
         .windowResizability(.contentMinSize)
     }
@@ -276,8 +277,11 @@ final class AppModel: ObservableObject {
 
     func cancel() { cancelFlag?.cancel() }
 
-    /// Runs a blocking device job on a background thread.
-    func run(_ title: String, on dev: LCDDevice?, _ job: @escaping @Sendable (LCDDevice, @escaping @Sendable (Double?, String?) -> Void) throws -> String) {
+    /// Runs a blocking device job on the device's I/O queue; every job is recorded in the history.
+    /// `onSuccess` runs on the main actor and may return a library item id to attach to the history entry.
+    func run(_ title: String, on dev: LCDDevice?, history action: String? = nil,
+             onSuccess: (@MainActor () -> UUID?)? = nil,
+             _ job: @escaping @Sendable (LCDDevice, @escaping @Sendable (Double?, String?) -> Void) throws -> String) {
         guard let dev else { status = "Chưa thấy bàn phím"; return }
         guard !busy else { return }
         busy = true
@@ -295,38 +299,87 @@ final class AppModel: ObservableObject {
                 if let s { self?.status = s }
             }
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        let deviceName = dev.name
+        dev.io.async {
             let result: Result<String, Error> = Result { try job(dev, report) }
             Task { @MainActor in
                 self.busy = false
                 self.progress = nil
                 switch result {
-                case .success(let msg): self.status = msg; self.log(msg)
-                case .failure(let e): self.status = "Lỗi: \(e.localizedDescription)"; self.log(self.status)
+                case .success(let msg):
+                    self.status = msg
+                    self.log(msg)
+                    let item = onSuccess?()
+                    if let action { Store.shared.log(action, msg, item: item, success: true, device: deviceName) }
+                case .failure(let e):
+                    self.status = "Lỗi: \(e.localizedDescription)"
+                    self.log(self.status)
+                    if let action { Store.shared.log(action, self.status, success: false, device: deviceName) }
                 }
             }
         }
     }
 
+    /// Fire-and-forget VIA work (lighting / keymap) on the device queue, without the busy overlay.
+    func via<T>(_ dev: LCDDevice?, _ work: @escaping @Sendable (LCDDevice) throws -> T,
+                done: @escaping @MainActor (Result<T, Error>) -> Void) {
+        guard let dev else { return }
+        dev.io.async {
+            let r = Result { try work(dev) }
+            Task { @MainActor in done(r) }
+        }
+    }
+
     func upload(device: LCDDevice?) {
         guard !preview.isEmpty else { status = "Chưa có ảnh"; return }
-        let frames = preview.map(\.rgb565)
-        let size = targetSize(for: device)
+        let images = preview.map(\.image)
+        let name = media?.name ?? "Không tên"
+        let kindStr = kind == .picture ? "picture" : "animation"
+        let targetRaw = target.rawValue
+        let fps = self.fps
+        sendFrames(preview.map(\.rgb565), kind: kind, target: target, fps: fps, device: device) {
+            Store.shared.addItem(frames: kindStr == "picture" ? [images[0]] : images, name: name,
+                                 kind: kindStr, target: targetRaw, fps: fps, uploaded: true)?.id
+        }
+    }
+
+    /// Re-sends a library item exactly as it was stored.
+    func resend(_ item: LibraryItem, device: LCDDevice?) {
+        let imgs = Store.shared.frames(for: item)
+        guard !imgs.isEmpty else { status = "Không đọc được ảnh trong thư viện"; return }
+        let opts = RenderOptions(width: item.width, height: item.height, fit: .stretch, rotation: 0)
+        let data = imgs.map { Renderer.render($0, opts).rgb565 }
+        let k: UploadKind = item.isAnimation ? .animation : .picture
+        let t = AnimationTarget(rawValue: item.target) ?? .gif
+        if let d = device {
+            let expected = (k == .animation && t == .home) ? (w: 96, h: 64) : d.size
+            if expected.w != item.width || expected.h != item.height {
+                status = "Ảnh \(item.width)x\(item.height) không khớp màn \(expected.w)x\(expected.h)"; return
+            }
+        }
+        sendFrames(data, kind: k, target: t, fps: item.fps, device: device, replace: true) {
+            Store.shared.markUploaded(item.id)
+            return item.id
+        }
+    }
+
+    private func sendFrames(_ frames: [[UInt8]], kind: UploadKind, target: AnimationTarget, fps: Int,
+                            device: LCDDevice?, replace: Bool? = nil, onSuccess: @escaping @MainActor () -> UUID?) {
+        let size = frames.isEmpty ? (0, 0) : (kind == .animation && target == .home ? (96, 64) : (device?.size ?? (96, 160)))
         if kind == .picture {
-            let replace = replacePicture
-            run("Đang gửi ảnh \(size.w)x\(size.h)", on: device) { dev, _ in
+            let replace = replace ?? replacePicture
+            run("Đang gửi ảnh \(size.0)x\(size.1)", on: device, history: "Gửi ảnh tĩnh", onSuccess: onSuccess) { dev, _ in
                 if replace { try dev.clearPicture(times: 1) }
                 try dev.uploadPicture(frames[0])
                 try dev.switchPage(.picture)
                 return "Đã gửi ảnh lên bàn phím"
             }
         } else {
-            let target = self.target
-            let fps = self.fps
             if target == .home, let d = device, d.pid != LCD.al80PID {
                 status = "Góc màn Home chỉ có trên AL80"; return
             }
-            run("Đang gửi \(frames.count) khung \(size.w)x\(size.h) @ \(fps) fps", on: device) { dev, report in
+            run("Đang gửi \(frames.count) khung \(size.0)x\(size.1) @ \(fps) fps", on: device,
+                history: "Gửi ảnh động (\(target.title))", onSuccess: onSuccess) { dev, report in
                 try dev.uploadAnimation(frames, target: target, fps: fps) { i, n in
                     report(Double(i) / Double(n), "Khung \(min(i + 1, n))/\(n)")
                 }
@@ -335,33 +388,93 @@ final class AppModel: ObservableObject {
             }
         }
     }
+
+    /// Saves the current preview to the library without sending it.
+    func saveToLibrary() {
+        guard !preview.isEmpty else { return }
+        let imgs = kind == .picture ? [preview[0].image] : preview.map(\.image)
+        if let it = Store.shared.addItem(frames: imgs, name: media?.name ?? "Không tên",
+                                         kind: kind == .picture ? "picture" : "animation",
+                                         target: target.rawValue, fps: fps, uploaded: false) {
+            status = "Đã lưu \"\(it.name)\" vào thư viện"
+        }
+    }
+
+    /// Loads a library item into the editor (frames are already at screen size).
+    func openForEditing(_ item: LibraryItem, device: LCDDevice?) {
+        let imgs = Store.shared.frames(for: item)
+        guard !imgs.isEmpty else { return }
+        undoStack = []
+        selection = []
+        media = Media(name: item.name, frames: imgs.map { Frame($0, delay: 1 / Double(max(1, item.fps))) })
+        kind = item.isAnimation ? .animation : .picture
+        target = AnimationTarget(rawValue: item.target) ?? .gif
+        fps = item.fps
+        fit = .stretch
+        rotation = 0
+        status = "Đang sửa \"\(item.name)\""
+        rerender(device: device)
+    }
+
+    // MARK: profiles
+
+    func currentProfile(named name: String) -> Profile {
+        Profile(name: name, kind: kind == .picture ? "picture" : "animation", target: target.rawValue,
+                fit: fit.rawValue, rotation: rotation, fps: fps, replacePicture: replacePicture, stillDelay: stillDelay)
+    }
+
+    func apply(_ p: Profile, device: LCDDevice?) {
+        kind = p.kind == "picture" ? .picture : .animation
+        target = AnimationTarget(rawValue: p.target) ?? .gif
+        fit = Fit(rawValue: p.fit) ?? .fit
+        rotation = p.rotation
+        fps = p.fps
+        replacePicture = p.replacePicture
+        stillDelay = p.stillDelay
+        status = "Đã áp dụng profile \"\(p.name)\""
+        rerender(device: device)
+    }
 }
 
 struct ContentView: View {
     @EnvironmentObject var watcher: HIDWatcher
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var store: Store
     @State private var dropHover = false
     @State private var showLog = false
     @State private var showTextGen = false
+    @State private var tab = 0
+    @State private var newProfileName = ""
+    @State private var askProfileName = false
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            HStack(alignment: .top, spacing: 20) {
-                dropZone
-                controls
+            TabView(selection: $tab) {
+                sendTab
+                    .tabItem { Label("Gửi ảnh", systemImage: "photo") }.tag(0)
+                LibraryView(openEditor: { tab = 0 })
+                    .tabItem { Label("Thư viện", systemImage: "square.grid.2x2") }.tag(1)
+                HistoryView()
+                    .tabItem { Label("Lịch sử", systemImage: "clock.arrow.circlepath") }.tag(2)
+                LightingView()
+                    .tabItem { Label("Đèn RGB", systemImage: "lightbulb") }.tag(3)
+                KeymapView()
+                    .tabItem { Label("Keymap", systemImage: "keyboard") }.tag(4)
             }
-            .padding([.horizontal, .top], 20)
-            .padding(.bottom, 10)
-            if model.media != nil {
-                FrameStrip()
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
-            }
+            .padding(.top, 8)
             Divider()
             footer
         }
+        .alert("Lưu profile", isPresented: $askProfileName) {
+            TextField("Tên profile", text: $newProfileName)
+            Button("Lưu") {
+                let n = newProfileName.trimmingCharacters(in: .whitespaces)
+                if !n.isEmpty { Store.shared.saveProfile(model.currentProfile(named: n)); model.status = "Đã lưu profile \"\(n)\"" }
+            }
+            Button("Huỷ", role: .cancel) {}
+        } message: { Text("Lưu loại, đích gửi, căn chỉnh, xoay, tốc độ hiện tại để dùng lại.") }
         .sheet(isPresented: $showTextGen) {
             TextGeneratorView().environmentObject(model).environmentObject(watcher)
         }
@@ -372,6 +485,22 @@ struct ContentView: View {
         .onChange(of: watcher.device?.pid) { _ in model.rerender(device: watcher.device) }
     }
 
+    private var sendTab: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 20) {
+                dropZone
+                controls
+            }
+            .padding([.horizontal, .top], 16)
+            .padding(.bottom, 8)
+            if model.media != nil {
+                FrameStrip()
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+            }
+        }
+    }
+
     // MARK: header
 
     private var header: some View {
@@ -380,7 +509,15 @@ struct ContentView: View {
                 .fill(watcher.device == nil ? Color.red : Color.green)
                 .frame(width: 10, height: 10)
             if let d = watcher.device {
-                Text(d.name).font(.headline)
+                if watcher.devices.count > 1 {
+                    Picker("", selection: Binding(get: { watcher.device?.locationID }, set: { watcher.selectedLocation = $0 })) {
+                        ForEach(watcher.devices, id: \.locationID) { Text(watcher.displayName($0)).tag(Optional($0.locationID)) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } else {
+                    Text(d.name).font(.headline)
+                }
                 Text(String(format: "PID 0x%04X · màn %dx%d", d.pid, d.size.w, d.size.h))
                     .foregroundStyle(.secondary)
                 if LCD.screens[d.pid] == nil {
@@ -396,7 +533,7 @@ struct ContentView: View {
                 Button("Trang GIF") { page(.gif) }
             } label: { Label("Chuyển trang", systemImage: "rectangle.stack") }
                 .fixedSize()
-            Button { model.run("Đồng bộ giờ", on: watcher.device) { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" } }
+            Button { model.run("Đồng bộ giờ", on: watcher.device, history: "Đồng bộ giờ") { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" } }
                 label: { Label("Đồng bộ giờ", systemImage: "clock") }
         }
         .disabled(model.busy)
@@ -405,7 +542,7 @@ struct ContentView: View {
     }
 
     private func page(_ p: LCDDevice.Page) {
-        model.run("Chuyển trang \(p.rawValue)", on: watcher.device) { d, _ in try d.switchPage(p); return "Đã chuyển trang" }
+        model.run("Chuyển trang \(p.rawValue)", on: watcher.device, history: "Chuyển trang \(p.rawValue)") { d, _ in try d.switchPage(p); return "Đã chuyển trang" }
     }
 
     // MARK: drop zone
@@ -460,6 +597,24 @@ struct ContentView: View {
     private var controls: some View {
         Form {
             Section {
+                HStack {
+                    Text("Profile")
+                    Spacer()
+                    Menu {
+                        if store.profiles.isEmpty { Text("Chưa có profile") }
+                        ForEach(store.profiles) { p in
+                            Button(p.name) { model.apply(p, device: watcher.device) }
+                        }
+                        Divider()
+                        Button("Lưu cài đặt hiện tại…") { newProfileName = ""; askProfileName = true }
+                        if !store.profiles.isEmpty {
+                            Menu("Xoá profile") {
+                                ForEach(store.profiles) { p in Button(p.name, role: .destructive) { store.deleteProfile(p.id) } }
+                            }
+                        }
+                    } label: { Label("Chọn", systemImage: "slider.horizontal.3") }
+                    .fixedSize()
+                }
                 Picker("Loại", selection: $model.kind) {
                     ForEach(UploadKind.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -514,6 +669,11 @@ struct ContentView: View {
 
                     if model.busy {
                         Button("Huỷ") { model.cancel() }.controlSize(.large)
+                    } else {
+                        Button { model.saveToLibrary() } label: { Image(systemName: "tray.and.arrow.down") }
+                            .controlSize(.large)
+                            .help("Lưu vào thư viện (không gửi)")
+                            .disabled(model.preview.isEmpty)
                     }
                 }
                 if let p = model.progress {
@@ -523,10 +683,10 @@ struct ContentView: View {
                 }
                 HStack {
                     Button("Xoá ảnh tĩnh") {
-                        model.run("Xoá ảnh", on: watcher.device) { d, _ in try d.clearPicture(times: 16); return "Đã xoá ảnh" }
+                        model.run("Xoá ảnh", on: watcher.device, history: "Xoá ảnh tĩnh") { d, _ in try d.clearPicture(times: 16); return "Đã xoá ảnh" }
                     }
                     Button("Xoá GIF") {
-                        model.run("Xoá GIF", on: watcher.device) { d, _ in try d.clearAnimation(); return "Đã xoá GIF" }
+                        model.run("Xoá GIF", on: watcher.device, history: "Xoá GIF") { d, _ in try d.clearAnimation(); return "Đã xoá GIF" }
                     }
                     Spacer()
                     Text("Màn lưu vào flash: đừng gửi liên tục.").font(.caption).foregroundStyle(.secondary)

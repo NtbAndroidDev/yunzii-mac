@@ -81,6 +81,9 @@ final class LCDDevice: @unchecked Sendable {
     var log: (String) -> Void = { _ in }
     var verbose = false
     var cancel: CancelFlag?
+    /// All blocking device I/O runs serially on this queue.
+    let io = DispatchQueue(label: "al80.device.io")
+    let locationID: Int
 
     private let inBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
     private let cond = NSCondition()
@@ -92,6 +95,7 @@ final class LCDDevice: @unchecked Sendable {
         name = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? "Keyboard"
         reportID = LCD.reportID0PIDs.contains(pid) ? 0 : 6
         size = LCD.screens[pid] ?? (96, 160)
+        locationID = (IOHIDDeviceGetProperty(device, kIOHIDLocationIDKey as CFString) as? Int) ?? 0
         IOHIDDeviceRegisterInputReportCallback(device, inBuf, 64, { ctx, _, _, _, _, report, len in
             guard let ctx else { return }
             let me = Unmanaged<LCDDevice>.fromOpaque(ctx).takeUnretainedValue()
@@ -192,6 +196,32 @@ final class LCDDevice: @unchecked Sendable {
         }
     }
 
+    /// Raw VIA request on the same interface; returns the reply whose first two bytes echo the request
+    /// (or 0xFF = unhandled command).
+    func viaRequest(_ bytes: [UInt8], timeout: TimeInterval = 1.0) throws -> [UInt8] {
+        if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+        var buf = [UInt8](repeating: 0, count: LCD.reportLen)
+        buf.replaceSubrange(0..<bytes.count, with: bytes)
+        let report = reportID == 0 ? buf : [reportID] + buf
+        cond.lock(); replies.removeAll(); cond.unlock()
+        let res = report.withUnsafeBufferPointer {
+            IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(reportID), $0.baseAddress!, $0.count)
+        }
+        if res != kIOReturnSuccess { throw LCDError(message: String(format: "Ghi HID thất bại (0x%08x)", res)) }
+        let deadline = Date().addingTimeInterval(timeout)
+        cond.lock(); defer { cond.unlock() }
+        while true {
+            while !replies.isEmpty {
+                let r = replies.removeFirst()
+                let echo = bytes.count == 1 ? r[0] == buf[0] : (r[0] == buf[0] && r[1] == buf[1])
+                if r.count >= 2 && (echo || r[0] == 0xFF) { return r }
+            }
+            if !cond.wait(until: deadline) {
+                throw LCDError(message: String(format: "Không có phản hồi VIA (lệnh 0x%02x)", bytes[0]))
+            }
+        }
+    }
+
     func send(_ op: UInt8, _ data: [UInt8]) throws {
         let n = max(1, (data.count + LCD.chunk - 1) / LCD.chunk)
         for i in 0..<n {
@@ -204,6 +234,54 @@ final class LCDDevice: @unchecked Sendable {
 
     func finish() throws {
         try xfer(op: LCD.opFinish, offset: 0, chunk: [], lenByte: LCD.chunk)
+    }
+
+    // MARK: VIA (lighting / keymap)
+
+    struct Lighting: Equatable {
+        var brightness = 0, effect = 0, speed = 0, hue = 0, sat = 0
+    }
+
+    /// Reads a QMK lighting channel (2 = rgblight, 3 = rgb matrix). Returns nil if unsupported.
+    func readLighting(channel: UInt8) throws -> Lighting? {
+        var l = Lighting()
+        for v: UInt8 in 1...4 {
+            let r = try viaRequest([0x08, channel, v])
+            if r[0] == 0xFF { return nil }
+            switch v {
+            case 1: l.brightness = Int(r[3])
+            case 2: l.effect = Int(r[3])
+            case 3: l.speed = Int(r[3])
+            default: l.hue = Int(r[3]); l.sat = Int(r[4])
+            }
+        }
+        return l
+    }
+
+    func setLighting(channel: UInt8, value: UInt8, _ data: [UInt8]) throws {
+        let r = try viaRequest([0x07, channel, value] + data)
+        if r[0] == 0xFF { throw LCDError(message: "Bàn phím không hỗ trợ lệnh đèn này") }
+    }
+
+    func saveLighting(channel: UInt8) throws {
+        _ = try viaRequest([0x09, channel])
+    }
+
+    func layerCount() throws -> Int {
+        let r = try viaRequest([0x11])
+        return r[0] == 0x11 ? max(1, Int(r[1])) : 1
+    }
+
+    func keycode(layer: Int, row: Int, col: Int) throws -> UInt16 {
+        let r = try viaRequest([0x04, UInt8(layer), UInt8(row), UInt8(col)])
+        guard r[0] == 0x04, r.count >= 6 else { throw LCDError(message: "Không đọc được keymap") }
+        return UInt16(r[4]) << 8 | UInt16(r[5])
+    }
+
+    func setKeycode(layer: Int, row: Int, col: Int, _ code: UInt16) throws {
+        if Keycodes.isBlocked(code) { throw LCDError(message: "Mã phím này bị chặn để tránh làm hỏng bàn phím") }
+        let r = try viaRequest([0x05, UInt8(layer), UInt8(row), UInt8(col), UInt8(code >> 8), UInt8(code & 0xFF)])
+        if r[0] != 0x05 { throw LCDError(message: "Bàn phím từ chối ghi keymap") }
     }
 
     // MARK: commands
@@ -278,7 +356,20 @@ final class LCDDevice: @unchecked Sendable {
 
 /// Watches for supported keyboards (hot-plug aware).
 final class HIDWatcher: ObservableObject {
-    @Published private(set) var device: LCDDevice?
+    @Published private(set) var devices: [LCDDevice] = []
+    @Published var selectedLocation: Int?
+
+    /// The keyboard currently chosen in the UI (first one if none chosen).
+    var device: LCDDevice? {
+        devices.first { $0.locationID == selectedLocation } ?? devices.first
+    }
+
+    func displayName(_ d: LCDDevice) -> String {
+        let same = devices.filter { $0.name == d.name }
+        guard same.count > 1, let i = same.firstIndex(where: { $0 === d }) else { return d.name }
+        return "\(d.name) #\(i + 1)"
+    }
+
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
 
     init() {
@@ -299,13 +390,13 @@ final class HIDWatcher: ObservableObject {
     }
 
     private func attach(_ dev: IOHIDDevice) {
-        guard device == nil else { return }
-        device = LCDDevice(device: dev)
+        guard !devices.contains(where: { $0.device == dev }) else { return }
+        devices.append(LCDDevice(device: dev))
     }
 
     private func detach(_ dev: IOHIDDevice) {
-        guard let d = device, d.device == dev else { return }
-        d.invalidate()
-        device = nil
+        guard let i = devices.firstIndex(where: { $0.device == dev }) else { return }
+        devices[i].invalidate()
+        devices.remove(at: i)
     }
 }
