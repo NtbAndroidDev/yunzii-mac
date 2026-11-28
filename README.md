@@ -1,9 +1,32 @@
 # Yunzii for Mac
 
+[![macOS 13+](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](#requirements)
+[![Universal](https://img.shields.io/badge/Apple%20Silicon%20%7C%20Intel-universal-555555)](#build)
+[![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white)](Sources)
+[![Languages](https://img.shields.io/badge/i18n-vi%20%7C%20en%20%7C%20zh%20%7C%20ja%20%7C%20ko-2b7bb9)](#translations)
+[![Tested on AL80](https://img.shields.io/badge/tested%20on-YUNZII%20AL80-ff6f3c)](#supported-keyboards)
+[![Last commit](https://img.shields.io/github/last-commit/NtbAndroidDev/yunzii-mac)](https://github.com/NtbAndroidDev/yunzii-mac/commits/main)
+[![Unofficial](https://img.shields.io/badge/status-unofficial-lightgrey)](#yunzii-for-mac)
+
 Unofficial native macOS app for **YUNZII** keyboards with a built-in LCD screen (tested on the **AL80**).
 YUNZII only ships its companion software for Windows. This app fills that gap on macOS.
 
 > Not affiliated with or endorsed by YUNZII. Use at your own risk.
+
+<p align="center">
+  <img src="docs/screenshots/send.png" width="720" alt="Send Image: choose where the GIF shows on the keyboard, with frame strip and live screen preview">
+</p>
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/start.png" alt="Start screen with drop zone and quick resend"></td>
+    <td><img src="docs/screenshots/library.png" alt="Library of everything sent to the keyboard"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Drop an image, GIF or video, or resend a recent one</sub></td>
+    <td align="center"><sub>Library: everything you have sent, ready to resend</sub></td>
+  </tr>
+</table>
 
 ## Features
 
