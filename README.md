@@ -65,7 +65,7 @@ xattr -dr com.apple.quarantine "/Applications/Yunzii for Mac.app"
 - **Scheduled images**: change the picture automatically at set times, with a daily write cap to protect the flash
 - **Menu bar extra**: connection status, quick send, page switch, automatic clock sync when the keyboard is plugged in, and launch at login
 
-**Languages:** Tiếng Việt, English, 简体中文, 日本語, 한국어. The app follows the macOS language by default; pick another one in **Settings (⌘,) › Language** (the app restarts to apply it).
+**Languages:** English, Vietnamese, Simplified Chinese, Japanese and Korean. The app follows the macOS language by default; pick another one in **Settings (⌘,) › Language** (the app restarts to apply it).
 
 ## Requirements
 

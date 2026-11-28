@@ -51,7 +51,7 @@ enum AnimationTarget: Int, CaseIterable, Identifiable {
     var frameLimit: Int { [64, 160, 42][rawValue] }
     var title: String {
         switch self {
-        case .gif: return "Trang GIF"
+        case .gif: return L("Trang GIF")
         case .boot: return L("Khởi động")
         case .home: return L("Góc màn Home")
         }
