@@ -52,8 +52,8 @@ enum AnimationTarget: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .gif: return "Trang GIF"
-        case .boot: return "Khởi động"
-        case .home: return "Góc màn Home"
+        case .boot: return L("Khởi động")
+        case .home: return L("Góc màn Home")
         }
     }
 }
@@ -156,11 +156,11 @@ final class LCDDevice: @unchecked Sendable {
             trace(String(format: "write failed 0x%08x", res))
             Thread.sleep(forTimeInterval: 0.25)
         }
-        throw LCDError(message: String(format: "Ghi HID thất bại (0x%08x)", res))
+        throw LCDError(message: String(format: L("Ghi HID thất bại (0x%08x)"), res))
     }
 
     private func xfer(op: UInt8, offset: Int, chunk: ArraySlice<UInt8>, lenByte: Int) throws {
-        if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+        if cancel?.isCancelled == true { throw LCDError(message: L("Đã huỷ")) }
         let buf = packet(op: op, offset: offset, chunk: chunk, lenByte: lenByte)
         if verbose { log("> " + buf.map { String(format: "%02x", $0) }.joined()) }
 
@@ -169,7 +169,7 @@ final class LCDDevice: @unchecked Sendable {
         for attempt in 0..<4 {
             if attempt > 0 {
                 trace("timeout op=\(String(format: "%02x", op)) off=\(offset), resend #\(attempt)")
-                if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+                if cancel?.isCancelled == true { throw LCDError(message: L("Đã huỷ")) }
             }
             cond.lock(); replies.removeAll(); cond.unlock()
             try write(buf)
@@ -182,7 +182,7 @@ final class LCDDevice: @unchecked Sendable {
             case .timeout: break
             }
         }
-        throw LCDError(message: String(format: "Bàn phím không phản hồi (op 0x%02x, offset %d) — xem ~/Library/Logs/AL80Screen.log", op, offset))
+        throw LCDError(message: String(format: L("Bàn phím không phản hồi (op 0x%02x, offset %d) — xem ~/Library/Logs/AL80Screen.log"), op, offset))
     }
 
     enum Ack { case ready, busy, timeout }
@@ -230,7 +230,7 @@ final class LCDDevice: @unchecked Sendable {
     /// Raw VIA request on the same interface; returns the reply whose first two bytes echo the request
     /// (or 0xFF = unhandled command).
     func viaRequest(_ bytes: [UInt8], timeout: TimeInterval = 1.0) throws -> [UInt8] {
-        if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+        if cancel?.isCancelled == true { throw LCDError(message: L("Đã huỷ")) }
         var buf = [UInt8](repeating: 0, count: LCD.reportLen)
         buf.replaceSubrange(0..<bytes.count, with: bytes)
         let report = reportID == 0 ? buf : [reportID] + buf
@@ -238,7 +238,7 @@ final class LCDDevice: @unchecked Sendable {
         let res = report.withUnsafeBufferPointer {
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(reportID), $0.baseAddress!, $0.count)
         }
-        if res != kIOReturnSuccess { throw LCDError(message: String(format: "Ghi HID thất bại (0x%08x)", res)) }
+        if res != kIOReturnSuccess { throw LCDError(message: String(format: L("Ghi HID thất bại (0x%08x)"), res)) }
         let deadline = Date().addingTimeInterval(timeout)
         cond.lock(); defer { cond.unlock() }
         while true {
@@ -248,14 +248,16 @@ final class LCDDevice: @unchecked Sendable {
                 if r.count >= 2 && (echo || r[0] == 0xFF) { return r }
             }
             if !cond.wait(until: deadline) {
-                throw LCDError(message: String(format: "Không có phản hồi VIA (lệnh 0x%02x)", bytes[0]))
+                throw LCDError(message: String(format: L("Không có phản hồi VIA (lệnh 0x%02x)"), bytes[0]))
             }
         }
     }
 
-    func send(_ op: UInt8, _ data: [UInt8]) throws {
+    /// `burst`: write this (small, ≤ 1 KB) message back-to-back and check the acks afterwards, like the
+    /// vendor tool does per bank. Safe only together with the 30 ms pause after each bank.
+    func send(_ op: UInt8, _ data: [UInt8], burst: Bool = false) throws {
         let n = max(1, (data.count + LCD.chunk - 1) / LCD.chunk)
-        if pipelined && op == LCD.opData && n > 4 { return try sendPipelined(op, data, n) }
+        if (pipelined || burst) && op == LCD.opData && n > 4 { return try sendPipelined(op, data, n) }
         for i in 0..<n {
             let off = i * LCD.chunk
             let end = min(off + LCD.chunk, data.count)
@@ -266,6 +268,9 @@ final class LCDDevice: @unchecked Sendable {
 
     /// Writes every packet back-to-back, then checks that each offset was acked (status 0x55);
     /// packets without an ack are resent one by one with the normal wait-for-ack path.
+    /// When the last back-to-back burst finished writing (the module's commit time counts from here).
+    private var lastBurstEnd = Date.distantPast
+
     private func sendPipelined(_ op: UInt8, _ data: [UInt8], _ n: Int) throws {
         var parts: [(off: Int, chunk: ArraySlice<UInt8>, len: Int)] = []
         for i in 0..<n {
@@ -278,9 +283,10 @@ final class LCDDevice: @unchecked Sendable {
         defer { if stopCollecting { cond.lock(); collectOp = nil; cond.unlock() } }
 
         for p in parts {
-            if cancel?.isCancelled == true { throw LCDError(message: "Đã huỷ") }
+            if cancel?.isCancelled == true { throw LCDError(message: L("Đã huỷ")) }
             try write(packet(op: op, offset: p.off, chunk: p.chunk, lenByte: p.len))
         }
+        lastBurstEnd = Date()
         let want = Set(parts.map(\.off))
         // Wait until every ack is in, or until acks stop arriving for 250 ms (max 2 s).
         let hardStop = Date().addingTimeInterval(2.0)
@@ -332,7 +338,7 @@ final class LCDDevice: @unchecked Sendable {
 
     func setLighting(channel: UInt8, value: UInt8, _ data: [UInt8]) throws {
         let r = try viaRequest([0x07, channel, value] + data)
-        if r[0] == 0xFF { throw LCDError(message: "Bàn phím không hỗ trợ lệnh đèn này") }
+        if r[0] == 0xFF { throw LCDError(message: L("Bàn phím không hỗ trợ lệnh đèn này")) }
     }
 
     func saveLighting(channel: UInt8) throws {
@@ -346,14 +352,68 @@ final class LCDDevice: @unchecked Sendable {
 
     func keycode(layer: Int, row: Int, col: Int) throws -> UInt16 {
         let r = try viaRequest([0x04, UInt8(layer), UInt8(row), UInt8(col)])
-        guard r[0] == 0x04, r.count >= 6 else { throw LCDError(message: "Không đọc được keymap") }
+        guard r[0] == 0x04, r.count >= 6 else { throw LCDError(message: L("Không đọc được keymap")) }
         return UInt16(r[4]) << 8 | UInt16(r[5])
     }
 
     func setKeycode(layer: Int, row: Int, col: Int, _ code: UInt16) throws {
-        if Keycodes.isBlocked(code) { throw LCDError(message: "Mã phím này bị chặn để tránh làm hỏng bàn phím") }
+        if Keycodes.isBlocked(code) { throw LCDError(message: L("Mã phím này bị chặn để tránh làm hỏng bàn phím")) }
         let r = try viaRequest([0x05, UInt8(layer), UInt8(row), UInt8(col), UInt8(code >> 8), UInt8(code & 0xFF)])
-        if r[0] != 0x05 { throw LCDError(message: "Bàn phím từ chối ghi keymap") }
+        if r[0] != 0x05 { throw LCDError(message: L("Bàn phím từ chối ghi keymap")) }
+    }
+
+    // MARK: rotary encoder (VIA id_dynamic_keymap_get/set_encoder)
+
+    /// Keycode of an encoder turn on a layer; nil when the firmware has no VIA encoder map.
+    func encoderKeycode(layer: Int, encoder: Int = 0, clockwise: Bool) throws -> UInt16? {
+        let r = try viaRequest([0x14, UInt8(layer), UInt8(encoder), clockwise ? 1 : 0])
+        guard r[0] == 0x14, r.count >= 6 else { return nil }
+        return UInt16(r[4]) << 8 | UInt16(r[5])
+    }
+
+    func setEncoderKeycode(layer: Int, encoder: Int = 0, clockwise: Bool, _ code: UInt16) throws {
+        if Keycodes.isBlocked(code) { throw LCDError(message: L("Mã phím này bị chặn để tránh làm hỏng bàn phím")) }
+        let r = try viaRequest([0x15, UInt8(layer), UInt8(encoder), clockwise ? 1 : 0, UInt8(code >> 8), UInt8(code & 0xFF)])
+        if r[0] != 0x15 { throw LCDError(message: L("Bàn phím không hỗ trợ đổi chức năng núm xoay")) }
+    }
+
+    // MARK: macros (VIA dynamic macros)
+
+    func macroCount() throws -> Int {
+        let r = try viaRequest([0x0C])
+        return r[0] == 0x0C ? Int(r[1]) : 0
+    }
+
+    func macroBufferSize() throws -> Int {
+        let r = try viaRequest([0x0D])
+        return r[0] == 0x0D ? Int(r[1]) << 8 | Int(r[2]) : 0
+    }
+
+    /// Reads the macro buffer, stopping once `count` macros (terminators) have been seen.
+    func readMacroBuffer(size: Int, count: Int) throws -> [UInt8] {
+        var out: [UInt8] = []
+        var off = 0
+        while off < size {
+            let n = min(Macros.chunk, size - off)
+            let r = try viaRequest([0x0E, UInt8(off >> 8), UInt8(off & 0xFF), UInt8(n)])
+            guard r[0] == 0x0E, r.count >= 4 + n else { throw LCDError(message: L("Không đọc được macro")) }
+            out += r[4..<(4 + n)]
+            off += n
+            if out.filter({ $0 == 0 }).count >= count { break }
+        }
+        return out
+    }
+
+    /// Writes only the chunks of `new` that differ from `old` (saves EEPROM wear). Returns chunks written.
+    @discardableResult
+    func writeMacroBuffer(_ new: [UInt8], old: [UInt8]) throws -> Int {
+        let offs = Macros.changedChunks(old: old, new: new)
+        for off in offs {
+            let part = Array(new[off..<min(off + Macros.chunk, new.count)])
+            let r = try viaRequest([0x0F, UInt8(off >> 8), UInt8(off & 0xFF), UInt8(part.count)] + part)
+            if r[0] != 0x0F { throw LCDError(message: L("Bàn phím từ chối ghi macro")) }
+        }
+        return offs.count
     }
 
     // MARK: device information
@@ -382,10 +442,8 @@ final class LCDDevice: @unchecked Sendable {
         let v = try viaRequest([0x01])
         i.viaProtocol = Int(v[1]) << 8 | Int(v[2])
         i.layers = try layerCount()
-        let mc = try viaRequest([0x0C])
-        if mc[0] == 0x0C { i.macroCount = Int(mc[1]) }
-        let mb = try viaRequest([0x0D])
-        if mb[0] == 0x0D { i.macroBuffer = Int(mb[1]) << 8 | Int(mb[2]) }
+        i.macroCount = try macroCount()
+        i.macroBuffer = try macroBufferSize()
         i.uptimeMs = try uptime()
         i.readAt = Date()
         return i
@@ -476,11 +534,14 @@ final class LCDDevice: @unchecked Sendable {
             Thread.sleep(forTimeInterval: i % 16 == 0 ? 3.0 : 0.03)
             try send(LCD.opData, hdr17)
             // Mandatory vendor pacing: 1024-byte banks, 30 ms after each, so the module can commit
-            // every bank. Sending a frame in one go overwrites banks and desyncs the module.
+            // every bank. Sending a whole frame in one go overwrites banks and desyncs the module.
+            // Within a bank the packets go back-to-back (as the vendor tool does); the 30 ms counts
+            // from the last write, so time spent collecting acks is not added on top.
             var off = 0
             while off < frame.count {
-                try send(LCD.opData, Array(frame[off..<min(off + 1024, frame.count)]))
-                Thread.sleep(forTimeInterval: 0.03)
+                try send(LCD.opData, Array(frame[off..<min(off + 1024, frame.count)]), burst: true)
+                let wait = 0.03 - Date().timeIntervalSince(lastBurstEnd)
+                if wait > 0 { Thread.sleep(forTimeInterval: wait) }
                 off += 1024
             }
         }

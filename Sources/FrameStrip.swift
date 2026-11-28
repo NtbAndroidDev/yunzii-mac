@@ -63,7 +63,7 @@ struct FrameStrip: View {
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(selected ? Color.accentColor : .secondary)
         }
-        .help(dropped ? "Khung \(i + 1) — sẽ bị bỏ khi lấy mẫu (vượt giới hạn khung)" : "Khung \(i + 1) · \(Int(f.delay * 1000)) ms")
+        .help(dropped ? L("Khung \(i + 1) — sẽ bị bỏ khi lấy mẫu (vượt giới hạn khung)") : L("Khung \(i + 1) · \(Int(f.delay * 1000)) ms"))
     }
 
     private func tap(_ i: Int, _ frames: [Frame]) {
@@ -85,41 +85,41 @@ struct FrameStrip: View {
         let dev = watcher.device
         let hasSel = !model.selection.isEmpty
         return HStack(spacing: 6) {
-            Text("\(count) khung").font(.headline)
+            Text(L("\(count) khung")).font(.headline)
             if count > model.frameLimit() && model.kind == .animation {
-                Text("· giới hạn \(model.frameLimit()), khung mờ sẽ bị bỏ").font(.caption).foregroundStyle(.orange)
+                Text(L("· giới hạn \(model.frameLimit()), khung mờ sẽ bị bỏ")).font(.caption).foregroundStyle(.orange)
             } else if hasSel {
-                Text("· chọn \(model.selection.count)").font(.caption).foregroundStyle(.secondary)
+                Text(L("· chọn \(model.selection.count)")).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("· bấm để chọn, ⌘/⇧ chọn nhiều, kéo để đổi thứ tự").font(.caption).foregroundStyle(.secondary)
+                Text(L("· bấm để chọn, ⌘/⇧ chọn nhiều, kéo để đổi thứ tự")).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Group {
-                tool("arrow.uturn.backward", "Hoàn tác (⌘Z)", enabled: model.canUndo) { model.undo(device: dev) }
+                tool("arrow.uturn.backward", L("Hoàn tác (⌘Z)"), enabled: model.canUndo) { model.undo(device: dev) }
                     .keyboardShortcut("z", modifiers: .command)
                 Divider().frame(height: 16)
-                tool("chevron.left", "Dời khung chọn sang trái", enabled: hasSel) { model.moveSelected(by: -1, device: dev) }
-                tool("chevron.right", "Dời khung chọn sang phải", enabled: hasSel) { model.moveSelected(by: 1, device: dev) }
-                tool("plus.square.on.square", "Nhân đôi khung chọn", enabled: hasSel) { model.duplicateSelected(device: dev) }
-                tool("trash", "Xoá khung chọn (⌫)", enabled: hasSel) { model.deleteSelected(device: dev) }
+                tool("chevron.left", L("Dời khung chọn sang trái"), enabled: hasSel) { model.moveSelected(by: -1, device: dev) }
+                tool("chevron.right", L("Dời khung chọn sang phải"), enabled: hasSel) { model.moveSelected(by: 1, device: dev) }
+                tool("plus.square.on.square", L("Nhân đôi khung chọn"), enabled: hasSel) { model.duplicateSelected(device: dev) }
+                tool("trash", L("Xoá khung chọn (⌫)"), enabled: hasSel) { model.deleteSelected(device: dev) }
                     .keyboardShortcut(.delete, modifiers: [])
                 Divider().frame(height: 16)
                 Menu {
-                    Button("Chỉ giữ khung đã chọn") { model.keepSelected(device: dev) }.disabled(!hasSel)
-                    Button("Cắt bỏ phần trước khung chọn") { model.trimBefore(device: dev) }.disabled(!hasSel)
-                    Button("Cắt bỏ phần sau khung chọn") { model.trimAfter(device: dev) }.disabled(!hasSel)
+                    Button(L("Chỉ giữ khung đã chọn")) { model.keepSelected(device: dev) }.disabled(!hasSel)
+                    Button(L("Cắt bỏ phần trước khung chọn")) { model.trimBefore(device: dev) }.disabled(!hasSel)
+                    Button(L("Cắt bỏ phần sau khung chọn")) { model.trimAfter(device: dev) }.disabled(!hasSel)
                     Divider()
-                    Button("Đảo ngược thứ tự") { model.reverse(device: dev) }.disabled(count < 2)
-                    Button("Bỏ bớt một nửa số khung") { model.halve(device: dev) }.disabled(count < 2)
+                    Button(L("Đảo ngược thứ tự")) { model.reverse(device: dev) }.disabled(count < 2)
+                    Button(L("Bỏ bớt một nửa số khung")) { model.halve(device: dev) }.disabled(count < 2)
                     Divider()
-                    Button("Chọn tất cả") { model.selectAll() }
-                    Button("Bỏ chọn") { model.selection = [] }.disabled(!hasSel)
-                } label: { Label("Công cụ", systemImage: "wand.and.stars") }
+                    Button(L("Chọn tất cả")) { model.selectAll() }
+                    Button(L("Bỏ chọn")) { model.selection = [] }.disabled(!hasSel)
+                } label: { Label(L("Công cụ"), systemImage: "wand.and.stars") }
                 .fixedSize()
                 .disabled(model.busy)
                 Button("") { model.selectAll() }.keyboardShortcut("a", modifiers: .command).hidden().frame(width: 0)
-                Button { model.appendWithPanel(device: dev) } label: { Label("Thêm file", systemImage: "plus") }
-                    .help("Thêm ảnh/GIF vào sau khung đang chọn (hoặc kéo thả file vào dải khung)")
+                Button { model.appendWithPanel(device: dev) } label: { Label(L("Thêm file"), systemImage: "plus") }
+                    .help(L("Thêm ảnh/GIF vào sau khung đang chọn (hoặc kéo thả file vào dải khung)"))
             }
             .controlSize(.small)
         }

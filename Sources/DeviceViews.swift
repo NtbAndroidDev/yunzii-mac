@@ -10,58 +10,74 @@ struct LightingView: View {
     @State private var strip: LCDDevice.Lighting?
     @State private var loaded = false
     @State private var message = ""
+    @State private var dirty = false
 
     static let matrixEffects = [
-        "Tắt hết (All Off)", "Một màu (Solid Color)", "Thở (Breathing)", "Dải sáng (Band Val.)", "Đổi màu toàn bộ (Cycle All)",
-        "Chạy trái/phải (Cycle Left/Right)", "Chạy lên/xuống (Cycle Up/Down)", "Mũi tên cầu vồng (Rainbow Chevron)",
-        "Trong ra ngoài (Cycle Out/In)", "Trong ra ngoài kép (Out/In Dual)", "Chong chóng (Pinwheel)", "Xoắn ốc (Spiral)",
-        "Đèn hải đăng kép (Dual Beacon)", "Hải đăng cầu vồng (Rainbow Beacon)", "Bản đồ nhiệt gõ phím (Typing Heatmap)",
-        "Mưa số (Digital Rain)", "Phản hồi phím (Reactive Simple)", "Phản hồi lan (Reactive Nexus)", "Bắn tung (Splash)",
-        "Bắn tung một màu (Solid Splash)",
+        L("Tắt hết (All Off)"), L("Một màu (Solid Color)"), L("Thở (Breathing)"), L("Dải sáng (Band Val.)"), L("Đổi màu toàn bộ (Cycle All)"),
+        L("Chạy trái/phải (Cycle Left/Right)"), L("Chạy lên/xuống (Cycle Up/Down)"), L("Mũi tên cầu vồng (Rainbow Chevron)"),
+        L("Trong ra ngoài (Cycle Out/In)"), L("Trong ra ngoài kép (Out/In Dual)"), L("Chong chóng (Pinwheel)"), L("Xoắn ốc (Spiral)"),
+        L("Đèn hải đăng kép (Dual Beacon)"), L("Hải đăng cầu vồng (Rainbow Beacon)"), L("Bản đồ nhiệt gõ phím (Typing Heatmap)"),
+        L("Mưa số (Digital Rain)"), L("Phản hồi phím (Reactive Simple)"), L("Phản hồi lan (Reactive Nexus)"), L("Bắn tung (Splash)"),
+        L("Bắn tung một màu (Solid Splash)"),
     ]
 
     var body: some View {
-        Form {
-            Section {
-                HStack {
-                    if watcher.device == nil {
-                        Text("Cắm bàn phím bằng cáp USB để chỉnh đèn").foregroundStyle(.secondary)
-                    } else {
-                        Text(message.isEmpty ? "Thay đổi áp dụng ngay. Bấm \"Lưu vào bàn phím\" để giữ sau khi rút cáp." : message)
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button { load() } label: { Label("Đọc lại", systemImage: "arrow.clockwise") }
-                    Button { save() } label: { Label("Lưu vào bàn phím", systemImage: "square.and.arrow.down") }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(matrix == nil && strip == nil)
+        Group {
+            if watcher.device == nil {
+                ConnectPrompt(what: L("chỉnh đèn"))
+            } else if !loaded {
+                EmptyState(icon: "lightbulb", title: L("Đang đọc cài đặt đèn…"), message: message)
+            } else if matrix == nil && strip == nil {
+                EmptyState(icon: "lightbulb.slash", title: L("Không chỉnh được đèn"),
+                           message: message.isEmpty ? L("Bàn phím không hỗ trợ chỉnh đèn qua VIA.") : message) {
+                    Button(L("Thử lại")) { load() }
                 }
-                .disabled(watcher.device == nil)
-            }
-            if let m = matrix {
-                LightingSection(title: "Đèn phím (RGB matrix)", channel: 3, value: m, effectNames: Self.matrixEffects,
-                                maxEffect: max(45, m.effect)) { matrix = $0 }
-            }
-            if let s = strip {
-                LightingSection(title: "Đèn cạnh (RGB light)", channel: 2, value: s, effectNames: ["Tắt", "Đứng yên"],
-                                maxEffect: max(42, s.effect)) { strip = $0 }
-            }
-            if loaded && matrix == nil && strip == nil {
-                Text("Bàn phím không hỗ trợ chỉnh đèn qua VIA.").foregroundStyle(.secondary)
+            } else {
+                Form {
+                    Section {
+                        HStack(spacing: 8) {
+                            Image(systemName: dirty ? "exclamationmark.circle.fill" : "checkmark.circle")
+                                .foregroundStyle(dirty ? .orange : .secondary)
+                            Text(message.isEmpty
+                                 ? (dirty ? L("Có thay đổi chưa lưu. Rút cáp là mất, bấm \"Lưu vào bàn phím\" để giữ.")
+                                          : L("Thay đổi áp dụng ngay trên bàn phím để bạn xem thử."))
+                                 : message)
+                                .font(.callout).foregroundStyle(dirty ? .primary : .secondary)
+                        }
+                    }
+                    if let m = matrix {
+                        LightingSection(title: L("Đèn phím (RGB matrix)"), channel: 3, value: m, effectNames: Self.matrixEffects,
+                                        maxEffect: max(45, m.effect)) { matrix = $0; dirty = true }
+                    }
+                    if let s = strip {
+                        LightingSection(title: L("Đèn cạnh (RGB light)"), channel: 2, value: s, effectNames: [L("Tắt"), L("Đứng yên")],
+                                        maxEffect: max(42, s.effect)) { strip = $0; dirty = true }
+                    }
+                }
+                .formStyle(.grouped)
             }
         }
-        .formStyle(.grouped)
+        .toolbar {
+            ToolbarItemGroup {
+                Button { load() } label: { Label(L("Đọc lại"), systemImage: "arrow.clockwise") }
+                    .help(L("Đọc lại cài đặt đèn từ bàn phím (bỏ thay đổi chưa lưu)"))
+                    .disabled(watcher.device == nil)
+                Button { save() } label: { Label(L("Lưu vào bàn phím"), systemImage: "square.and.arrow.down") }
+                    .help(L("Lưu để giữ cài đặt sau khi rút cáp"))
+                    .disabled(!dirty)
+            }
+        }
         .onAppear { if !loaded { load() } }
-        .onChange(of: watcher.device?.locationID) { _ in load() }
+        .onChange(of: watcher.device?.locationID) { _ in loaded = false; dirty = false; load() }
     }
 
     private func load() {
         guard let dev = watcher.device else { matrix = nil; strip = nil; return }
-        message = "Đang đọc…"
+        message = L("Đang đọc…")
         model.via(dev, { d in (try d.readLighting(channel: 3), try d.readLighting(channel: 2)) }) { r in
             loaded = true
             switch r {
-            case .success(let (m, s)): matrix = m; strip = s; message = ""
+            case .success(let (m, s)): matrix = m; strip = s; message = ""; dirty = false
             case .failure(let e): message = "Lỗi: \(e.localizedDescription)"
             }
         }
@@ -72,10 +88,11 @@ struct LightingView: View {
         model.via(watcher.device, { d in for c in channels { try d.saveLighting(channel: c) } }) { r in
             switch r {
             case .success:
-                message = "Đã lưu cài đặt đèn vào bàn phím"
-                Store.shared.log("Đèn RGB", "Lưu cài đặt đèn", success: true, device: watcher.device?.name)
+                message = ""
+                dirty = false
+                model.notify(L("Đã lưu cài đặt đèn vào bàn phím"))
             case .failure(let e):
-                message = "Lỗi: \(e.localizedDescription)"
+                message = L("Lỗi: \(e.localizedDescription)")
             }
         }
     }
@@ -103,25 +120,25 @@ struct LightingSection: View {
     var body: some View {
         Section(title) {
             HStack {
-                Text("Độ sáng")
+                Text(L("Độ sáng"))
                 Slider(value: $brightness, in: 0...255) { editing in
                     if !editing { send(1, [UInt8(brightness)]) { $0.brightness = Int(brightness) } }
                 }
                 Text("\(Int(brightness * 100 / 255))%").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
-            Picker("Hiệu ứng", selection: Binding(get: { value.effect }, set: { e in send(2, [UInt8(e)]) { $0.effect = e } })) {
+            Picker(L("Hiệu ứng"), selection: Binding(get: { value.effect }, set: { e in send(2, [UInt8(e)]) { $0.effect = e } })) {
                 ForEach(0...maxEffect, id: \.self) { i in
-                    Text(i < effectNames.count ? "\(i). \(effectNames[i])" : "\(i). Hiệu ứng \(i)").tag(i)
+                    Text(i < effectNames.count ? "\(i). \(effectNames[i])" : L("\(i). Hiệu ứng \(i)")).tag(i)
                 }
             }
             HStack {
-                Text("Tốc độ")
+                Text(L("Tốc độ"))
                 Slider(value: $speed, in: 0...255) { editing in
                     if !editing { send(3, [UInt8(speed)]) { $0.speed = Int(speed) } }
                 }
                 Text("\(Int(speed * 100 / 255))%").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
-            LabeledContent("Màu nhanh") {
+            LabeledContent(L("Màu nhanh")) {
                 HStack(spacing: 6) {
                     ForEach(Array(Self.swatches.enumerated()), id: \.offset) { _, h in
                         let c = h < 0 ? Color.white : Color(hue: h, saturation: 1, brightness: 1)
@@ -133,7 +150,7 @@ struct LightingSection: View {
                     }
                 }
             }
-            ColorPicker("Màu tuỳ chọn", selection: $color, supportsOpacity: false)
+            ColorPicker(L("Màu tuỳ chọn"), selection: $color, supportsOpacity: false)
                 .onChange(of: color) { c in
                     guard synced else { return }
                     colorToken += 1
@@ -169,7 +186,7 @@ struct LightingSection: View {
             case .success(let actual):
                 if let actual { onChange(actual) } else { var n = value; apply(&n); onChange(n) }
             case .failure(let e):
-                model.status = "Lỗi đèn: \(e.localizedDescription)"
+                model.notify(L("Lỗi đèn: \(e.localizedDescription)"), error: true)
             }
         }
     }
@@ -185,7 +202,10 @@ struct KeymapView: View {
     @State private var layerCount = 0
     @State private var layer = 0
     @State private var codes: [[UInt16]] = []          // [layer][key index in AL80Layout.keys]
-    @State private var selected: Int?
+    @State private var knob: [[UInt16]]?                // [layer][0 = counter-clockwise, 1 = clockwise]; nil = no VIA encoder map
+    @State private var macroCount = 16
+    @State private var selected: Target?
+    @State private var showBuilder = false
     @State private var category = 0
     @State private var hex = ""
     @State private var message = ""
@@ -196,60 +216,80 @@ struct KeymapView: View {
 
     private var isAL80: Bool { watcher.device?.pid == LCD.al80PID }
 
+    /// What the editor is changing: a key of the matrix, or one turn direction of the knob.
+    enum Target: Equatable {
+        case key(Int)
+        case knob(clockwise: Bool)
+    }
+
+    private func code(_ t: Target) -> UInt16 {
+        switch t {
+        case .key(let i): return codes[layer][i]
+        case .knob(let cw): return knob?[layer][cw ? 1 : 0] ?? 0
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 if layerCount > 0 {
-                    Picker("Layer", selection: $layer) {
-                        ForEach(0..<layerCount, id: \.self) { Text("Layer \($0)").tag($0) }
+                    Picker(L("Layer"), selection: $layer) {
+                        ForEach(0..<layerCount, id: \.self) { Text(L("Layer \($0)")).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 320)
                 }
                 Spacer()
                 Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Button { load() } label: { Label("Đọc lại", systemImage: "arrow.clockwise") }
-                    .disabled(loading || watcher.device == nil || !isAL80)
-                Menu {
-                    Button("Sao lưu keymap ngay") { backup(note: true) }
-                    Divider()
-                    let files = store.keymapBackups()
-                    if files.isEmpty { Text("Chưa có bản sao lưu") }
-                    ForEach(files.prefix(15), id: \.self) { f in
-                        Button("Khôi phục \(f.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "keymap_", with: ""))") {
-                            restoreFrom = f
-                        }
-                    }
-                    Divider()
-                    Button("Mở thư mục sao lưu") { NSWorkspace.shared.open(store.root.appendingPathComponent("keymap-backups")) }
-                } label: { Label("Sao lưu", systemImage: "externaldrive") }
-                .fixedSize()
-                .disabled(codes.isEmpty)
             }
 
             if watcher.device == nil {
-                placeholder("Cắm bàn phím bằng cáp USB để chỉnh keymap")
+                ConnectPrompt(what: L("chỉnh keymap"))
             } else if !isAL80 {
-                placeholder("Trình sửa keymap hiện chỉ có sơ đồ phím của AL80")
+                EmptyState(icon: "keyboard", title: L("Chưa hỗ trợ bàn phím này"),
+                           message: L("Trình sửa keymap hiện chỉ có sơ đồ phím của AL80."))
             } else if codes.isEmpty {
-                placeholder(loading ? "Đang đọc keymap…" : "Bấm \"Đọc lại\" để tải keymap")
+                EmptyState(icon: "keyboard", title: loading ? L("Đang đọc keymap…") : L("Chưa tải keymap"),
+                           message: loading ? L("Mất vài giây.") : message) {
+                    if !loading { Button(L("Đọc keymap")) { load() } }
+                }
             } else {
                 keyboard
+                if knob != nil { knobRow }
                 editor
             }
         }
         .padding(16)
         .frame(maxHeight: .infinity, alignment: .top)
+        .toolbar {
+            ToolbarItemGroup {
+                Button { load() } label: { Label(L("Đọc lại"), systemImage: "arrow.clockwise") }
+                    .help(L("Đọc lại keymap từ bàn phím"))
+                    .disabled(loading || watcher.device == nil || !isAL80)
+                Menu {
+                    Button(L("Sao lưu keymap ngay")) { backup(note: true) }
+                    Divider()
+                    let files = store.keymapBackups()
+                    if files.isEmpty { Text(L("Chưa có bản sao lưu")) }
+                    ForEach(files.prefix(15), id: \.self) { f in
+                        Button(L("Khôi phục \(f.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "keymap_", with: ""))")) {
+                            restoreFrom = f
+                        }
+                    }
+                    Divider()
+                    Button(L("Mở thư mục sao lưu")) { NSWorkspace.shared.open(store.root.appendingPathComponent("keymap-backups")) }
+                } label: { Label(L("Sao lưu"), systemImage: "externaldrive") }
+                .fixedSize()
+                .disabled(codes.isEmpty)
+            }
+        }
+        .onExitCommand { selected = nil }
         .onAppear { if codes.isEmpty && isAL80 { load() } }
         .onChange(of: watcher.device?.locationID) { _ in codes = []; selected = nil; if isAL80 { load() } }
-        .confirmationDialog("Khôi phục keymap từ bản sao lưu?",
+        .confirmationDialog(L("Khôi phục keymap từ bản sao lưu?"),
                             isPresented: Binding(get: { restoreFrom != nil }, set: { if !$0 { restoreFrom = nil } })) {
-            Button("Khôi phục", role: .destructive) { if let f = restoreFrom { restore(f) }; restoreFrom = nil }
-        } message: { Text("Các phím khác với bản sao lưu sẽ được ghi lại lên bàn phím.") }
-    }
-
-    private func placeholder(_ s: String) -> some View {
-        Text(s).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button(L("Khôi phục"), role: .destructive) { if let f = restoreFrom { restore(f) }; restoreFrom = nil }
+        } message: { Text(L("Các phím khác với bản sao lưu sẽ được ghi lại lên bàn phím.")) }
     }
 
     // MARK: keyboard drawing
@@ -260,8 +300,8 @@ struct KeymapView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(Array(AL80Layout.keys.enumerated()), id: \.offset) { i, k in
                     let code = codes[layer][i]
-                    let sel = selected == i
-                    Button { select(i) } label: {
+                    let sel = selected == .key(i)
+                    Button { select(.key(i)) } label: {
                         ZStack {
                             RoundedRectangle(cornerRadius: k.encoder ? 100 : 5)
                                 .fill(sel ? Color.accentColor : (code == 0x01 ? Color.secondary.opacity(0.12) : Color.secondary.opacity(0.25)))
@@ -289,24 +329,64 @@ struct KeymapView: View {
         .frame(maxWidth: .infinity)
     }
 
+    // MARK: knob
+
+    private var knobRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "dial.medium").foregroundStyle(.secondary)
+            Text(L("Núm xoay — Layer \(layer):")).font(.callout.weight(.medium))
+            ForEach([false, true], id: \.self) { cw in
+                let sel = selected == .knob(clockwise: cw)
+                Button { select(.knob(clockwise: cw)) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: cw ? "arrow.clockwise" : "arrow.counterclockwise")
+                        Text(Keycodes.label(code(.knob(clockwise: cw))))
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: 90)
+                }
+                .buttonStyle(.bordered)
+                .tint(sel ? .accentColor : nil)
+                .help((cw ? L("Xoay phải") : L("Xoay trái")) + ": " + Keycodes.title(code(.knob(clockwise: cw))))
+            }
+            Text(L("Nhấn núm là phím tròn trên sơ đồ.")).font(.caption).foregroundStyle(.secondary)
+            Spacer()
+        }
+    }
+
+    private func targetName(_ t: Target) -> String {
+        switch t {
+        case .key(let i):
+            let k = AL80Layout.keys[i]
+            return L("Phím \(k.row),\(k.col)\(k.encoder ? L(" (nhấn núm)") : "")")
+        case .knob(let cw):
+            return cw ? L("Núm xoay phải") : L("Núm xoay trái")
+        }
+    }
+
     // MARK: key editor
 
     private var editor: some View {
-        let cats = Keycodes.categories(layers: layerCount)
+        let cats = Keycodes.categories(layers: layerCount, macros: macroCount)
         return VStack(alignment: .leading, spacing: 8) {
-            if let i = selected {
-                let k = AL80Layout.keys[i]
-                let code = codes[layer][i]
+            if let t = selected {
+                let code = code(t)
                 HStack {
-                    Text("Phím \(k.row),\(k.col)\(k.encoder ? " (núm xoay)" : "") — Layer \(layer):").font(.headline)
+                    Text(L("\(targetName(t)) — Layer \(layer):")).font(.headline)
                     Text("\(Keycodes.label(code))").font(.headline.monospaced())
                     Text(Keycodes.title(code)).foregroundStyle(.secondary)
                     Spacer()
-                    TextField("Mã hex", text: $hex).frame(width: 90).textFieldStyle(.roundedBorder)
-                    Button("Gán mã") {
+                    TextField(L("Mã hex"), text: $hex).frame(width: 90).textFieldStyle(.roundedBorder)
+                    Button(L("Gán mã")) {
                         let t = hex.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "0x", with: "")
-                        if let v = UInt16(t, radix: 16) { assign(v) } else { message = "Mã hex không hợp lệ" }
+                        if let v = UInt16(t, radix: 16) { assign(v) } else { message = L("Mã hex không hợp lệ") }
                     }
+                    Button { showBuilder.toggle() } label: { Label(L("Mã nâng cao"), systemImage: "slider.horizontal.3") }
+                        .help(L("Tạo tổ hợp phím, Mod-Tap, Layer-Tap, One-shot"))
+                        .popover(isPresented: $showBuilder, arrowEdge: .bottom) {
+                            KeyBuilderView(initial: code, layers: max(1, layerCount)) { assign($0); showBuilder = false }
+                        }
                 }
                 HStack {
                     Picker("", selection: $category) {
@@ -315,7 +395,7 @@ struct KeymapView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .disabled(!search.isEmpty)
-                    TextField("Tìm mã phím", text: $search)
+                    TextField(L("Tìm mã phím"), text: $search)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 150)
                 }
@@ -341,15 +421,15 @@ struct KeymapView: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                Text("Chọn một phím ở trên để đổi chức năng. Thay đổi được ghi thẳng vào bàn phím; bản sao lưu được tạo tự động khi mở tab này.")
+                Text(L("Chọn một phím ở trên để đổi chức năng. Thay đổi được ghi thẳng vào bàn phím; bản sao lưu được tạo tự động khi mở tab này."))
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func select(_ i: Int) {
-        selected = i
-        hex = String(format: "%04X", codes[layer][i])
+    private func select(_ t: Target) {
+        selected = t
+        hex = String(format: "%04X", code(t))
     }
 
     // MARK: device I/O
@@ -357,22 +437,33 @@ struct KeymapView: View {
     private func load() {
         guard let dev = watcher.device else { return }
         loading = true
-        message = "Đang đọc keymap…"
+        message = L("Đang đọc keymap…")
         let keys = AL80Layout.keys
-        model.via(dev, { d -> [[UInt16]] in
+        model.via(dev, { d -> (keys: [[UInt16]], knob: [[UInt16]]?, macros: Int) in
             let n = min(try d.layerCount(), 16)
-            return try (0..<n).map { l in try keys.map { try d.keycode(layer: l, row: $0.row, col: $0.col) } }
+            let c = try (0..<n).map { l in try keys.map { try d.keycode(layer: l, row: $0.row, col: $0.col) } }
+            var knob: [[UInt16]]? = nil
+            if (try? d.encoderKeycode(layer: 0, clockwise: false)) != nil {
+                knob = try (0..<n).map { l in
+                    try [false, true].map { try d.encoderKeycode(layer: l, clockwise: $0) ?? 0 }
+                }
+            }
+            let m = (try? d.macroCount()) ?? 0
+            return (c, knob, m)
         }) { r in
             loading = false
             switch r {
-            case .success(let c):
+            case .success(let res):
+                let c = res.keys
                 codes = c
+                knob = res.knob
+                macroCount = res.macros
                 layerCount = c.count
                 layer = min(layer, max(0, c.count - 1))
-                message = "\(c.count) layer"
+                message = L("\(c.count) layer")
                 if !backedUp { backup(note: false) }
             case .failure(let e):
-                message = "Lỗi: \(e.localizedDescription)"
+                message = L("Lỗi: \(e.localizedDescription)")
             }
         }
     }
@@ -382,40 +473,51 @@ struct KeymapView: View {
         let layers = codes.map { row in
             Dictionary(uniqueKeysWithValues: AL80Layout.keys.enumerated().map { ("\($0.element.row),\($0.element.col)", row[$0.offset]) })
         }
-        let url = store.saveKeymapBackup(KeymapBackup(device: watcher.device?.name ?? "AL80", layers: layers))
+        let url = store.saveKeymapBackup(KeymapBackup(device: watcher.device?.name ?? "AL80", layers: layers, knob: knob))
         backedUp = true
-        if note { message = "Đã sao lưu: \(url.lastPathComponent)" }
+        if note { message = L("Đã sao lưu: \(url.lastPathComponent)") }
     }
 
     private func assign(_ code: UInt16) {
-        guard let i = selected else { return }
-        if Keycodes.isBlocked(code) { message = "Mã này bị chặn (bootloader/reset) để tránh hỏng bàn phím"; return }
-        let k = AL80Layout.keys[i]
+        guard let t = selected else { return }
+        if Keycodes.isBlocked(code) { message = L("Mã này bị chặn (bootloader/reset) để tránh hỏng bàn phím"); return }
         let l = layer
-        let old = codes[l][i]
+        let old = self.code(t)
         guard old != code else { return }
+        let name = targetName(t)
         model.via(watcher.device, { d -> UInt16 in
-            try d.setKeycode(layer: l, row: k.row, col: k.col, code)
-            return try d.keycode(layer: l, row: k.row, col: k.col)
+            switch t {
+            case .key(let i):
+                let k = AL80Layout.keys[i]
+                try d.setKeycode(layer: l, row: k.row, col: k.col, code)
+                return try d.keycode(layer: l, row: k.row, col: k.col)
+            case .knob(let cw):
+                try d.setEncoderKeycode(layer: l, clockwise: cw, code)
+                return try d.encoderKeycode(layer: l, clockwise: cw) ?? code
+            }
         }) { r in
             switch r {
             case .success(let now):
-                codes[l][i] = now
+                switch t {
+                case .key(let i): codes[l][i] = now
+                case .knob(let cw): knob?[l][cw ? 1 : 0] = now
+                }
                 hex = String(format: "%04X", now)
-                let detail = "Layer \(l), phím \(k.row),\(k.col): \(Keycodes.label(old)) → \(Keycodes.label(now))"
-                message = now == code ? detail : "Bàn phím không nhận mã này"
-                Store.shared.log("Keymap", detail, success: now == code, device: watcher.device?.name)
+                let detail = L("Layer \(l), \(name): \(Keycodes.label(old)) → \(Keycodes.label(now))")
+                message = now == code ? detail : L("Bàn phím không nhận mã này")
+                model.log("Keymap: \(detail)")
             case .failure(let e):
-                message = "Lỗi: \(e.localizedDescription)"
+                message = L("Lỗi: \(e.localizedDescription)")
             }
         }
     }
 
     private func restore(_ url: URL) {
-        guard let b = store.loadKeymapBackup(url) else { message = "Không đọc được bản sao lưu"; return }
+        guard let b = store.loadKeymapBackup(url) else { message = L("Không đọc được bản sao lưu"); return }
         backup(note: false)    // snapshot current state first
         let keys = AL80Layout.keys
         let current = codes
+        let currentKnob = knob
         model.via(watcher.device, { d -> Int in
             var n = 0
             for (l, map) in b.layers.enumerated() where l < current.count {
@@ -425,15 +527,23 @@ struct KeymapView: View {
                     n += 1
                 }
             }
+            if let saved = b.knob, let now = currentKnob {
+                for (l, pair) in saved.enumerated() where l < now.count {
+                    for (j, want) in pair.prefix(2).enumerated() where want != now[l][j] && !Keycodes.isBlocked(want) {
+                        try d.setEncoderKeycode(layer: l, clockwise: j == 1, want)
+                        n += 1
+                    }
+                }
+            }
             return n
         }) { r in
             switch r {
             case .success(let n):
-                message = "Đã khôi phục \(n) phím"
-                Store.shared.log("Keymap", "Khôi phục từ \(url.lastPathComponent): \(n) phím", success: true, device: watcher.device?.name)
+                message = L("Đã khôi phục \(n) phím")
+                model.log(L("Keymap: khôi phục từ \(url.lastPathComponent), \(n) phím"))
                 load()
             case .failure(let e):
-                message = "Lỗi: \(e.localizedDescription)"
+                message = L("Lỗi: \(e.localizedDescription)")
             }
         }
     }

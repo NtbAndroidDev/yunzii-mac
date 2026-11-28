@@ -1,5 +1,5 @@
 // Builds sample data for UI screenshots: `demodata <data-dir> <out-dir>`.
-// Writes library items + history into <data-dir> and sample.gif / sample.png into <out-dir>.
+// Writes library items into <data-dir> and sample.gif / sample.png into <out-dir>.
 
 import AppKit
 import SwiftUI
@@ -35,12 +35,8 @@ struct DemoData {
                                       kind: isAnim ? "animation" : "picture", target: isAnim ? (i == 3 ? 0 : 1) : 1,
                                       fps: 12, uploaded: kind == 1 || i % 2 == 0) {
                     if i == 0 { s.update(it.id) { $0.favorite = true } }
-                    s.log(isAnim ? "Gửi ảnh động (Trang GIF)" : "Gửi ảnh tĩnh", "Đã gửi lên bàn phím", item: it.id, success: true, device: "AL80 Keyboard")
                 }
             }
-            s.log("Đồng bộ giờ", "Đã đồng bộ giờ", success: true, device: "AL80 Keyboard")
-            s.log("Gửi ảnh tĩnh", "Lỗi: Bàn phím không phản hồi (op 0x41, offset 18144)", success: false, device: "AL80 Keyboard")
-            s.log("Keymap", "Layer 1, phím 3,4: ▽ → Vol+", success: true, device: "AL80 Keyboard")
             s.saveProfile(Profile(name: "GIF nhanh", kind: "animation", target: 1, fit: Fit.fill.rawValue, rotation: 0,
                                   fps: 24, replacePicture: true, stillDelay: 1))
 
@@ -53,7 +49,7 @@ struct DemoData {
                 CGImageDestinationAddImage(gif, f, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.08]] as CFDictionary)
             }
             CGImageDestinationFinalize(gif)
-            print("ok: \(s.items.count) items, \(s.history.count) history")
+            print("ok: \(s.items.count) items")
         }
     }
 }

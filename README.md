@@ -9,15 +9,18 @@ YUNZII only ships its companion software for Windows. This app fills that gap on
 
 - **Screen upload**: send static images and animated GIFs to the keyboard's LCD, with fit/crop and rotation options and a live screen mockup
 - **Text generator**: make scrolling or static text frames without needing an image
-- **Library & history**: keep your images, re-send them in one click, and see what was uploaded and when
+- **Library**: everything you have sent to the keyboard is kept here, ready to re-send in one click
 - **Profiles & multiple keyboards**: switch between saved setups and connected devices
 - **RGB lighting**: change effect, colour, brightness and speed
 - **Keymap editor**: remap keys per layer over the VIA protocol, with keymap backup and restore
+- **Knob**: change what turning the rotary knob left/right does on each layer (when the firmware exposes the VIA encoder map)
+- **Advanced keycodes**: build modifier combos (⌘⇧4), Mod-Tap, Layer-Tap and One-shot modifiers without typing hex
+- **Macros**: edit the keyboard's VIA macros (type text, press shortcuts, hold/release keys, delays), import/export as JSON; only changed blocks are written to the keyboard
 - **Device tab**: keyboard info and a live key tester
 - **Scheduled images**: change the picture automatically at set times, with a daily write cap to protect the flash
 - **Menu bar extra**: connection status, quick send, page switch, automatic clock sync when the keyboard is plugged in, and launch at login
 
-The UI is currently in Vietnamese.
+**Languages:** Tiếng Việt, English, 简体中文, 日本語, 한국어. The app follows the macOS language by default; pick another one in **Settings (⌘,) › Language** (the app restarts to apply it).
 
 ## Requirements
 
@@ -33,6 +36,9 @@ open "build/Yunzii for Mac.app"
 ```
 
 `build.sh` compiles a universal (arm64 + x86_64) binary with `swiftc` and ad-hoc signs it. No Xcode project is needed.
+The app icon is drawn in code by [`tools/make-icon.swift`](tools/make-icon.swift) on every build, and the build number (`CFBundleVersion`) is the git commit count.
+
+Because the app is only ad-hoc signed, macOS may block the first launch: right-click the app and choose **Open**.
 
 ## Tests
 
@@ -47,11 +53,24 @@ open "build/Yunzii for Mac.app"
 |-------|--------|--------|
 | AL80  | 96 × 160 | Tested |
 
-The protocol code also knows the screen sizes of other models from the same vendor family (USB vendor IDs `0x28E9`, `0x379A`), but only the AL80 has been tested. The keymap editor and key tester only have the AL80 layout for now. Reports and PRs for other models are welcome.
+The protocol code also knows the screen sizes of other models from the same vendor family (USB vendor IDs `0x28E9`, `0x379A`), but only the AL80 has been tested. The keymap editor and key tester only have the AL80 layout for now (the macro editor works with any VIA keyboard of the family). Reports and PRs for other models are welcome.
+
+## Translations
+
+Vietnamese is the source language: every user-facing string is written as `L("…")` in Vietnamese and that text is the lookup key (see [`Sources/Localization.swift`](Sources/Localization.swift)). Translations live in `Resources/<lang>.lproj/Localizable.strings`.
+
+```sh
+python3 tools/l10n.py check                       # missing keys / placeholder mismatches per language
+python3 tools/l10n.py template /tmp/keys.json     # {key: ""} to hand to a translator
+python3 tools/l10n.py merge de /tmp/de.json       # write Resources/de.lproj/Localizable.strings
+AL80_L10N_MISSING=1 "build/Yunzii for Mac.app/Contents/MacOS/YunziiMac"   # print untranslated keys while using the app
+```
+
+To add a language, merge its table, then add it to `LANGS` in `tools/l10n.py`, `Lang.available` in `Sources/Localization.swift` and `CFBundleLocalizations` in `build.sh`.
 
 ## Data locations
 
-- Library, history, profiles, schedules: `~/Library/Application Support/AL80Screen/`
+- Library, presets, schedules: `~/Library/Application Support/AL80Screen/`
 - Diagnostics log (written on upload errors): `~/Library/Logs/AL80Screen.log`
 
 ## How it works

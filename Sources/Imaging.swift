@@ -27,8 +27,15 @@ struct Media {
 }
 
 enum Fit: String, CaseIterable, Identifiable {
-    case fit = "Vừa khung", fill = "Lấp đầy (cắt)", stretch = "Kéo giãn"
+    case fit = "Vừa khung", fill = "Lấp đầy (cắt)", stretch = "Kéo giãn"     // raw values are stored in presets
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .fit: return L("Vừa khung")
+        case .fill: return L("Lấp đầy (cắt)")
+        case .stretch: return L("Kéo giãn")
+        }
+    }
 }
 
 struct RenderOptions: Equatable {
@@ -56,8 +63,8 @@ enum MediaLoader {
             }
             if frames.count >= maxFrames { break }
         }
-        if frames.isEmpty { throw LCDError(message: errors.first ?? "Không đọc được file") }
-        let name = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) file ghép"
+        if frames.isEmpty { throw LCDError(message: errors.first ?? L("Không đọc được file")) }
+        let name = urls.count == 1 ? urls[0].lastPathComponent : L("\(urls.count) file ghép")
         return Media(name: name, frames: Array(frames.prefix(maxFrames)))
     }
 
@@ -66,7 +73,7 @@ enum MediaLoader {
         if ["mp4", "mov", "m4v"].contains(ext) { return try loadVideo(url) }
 
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            throw LCDError(message: "Không đọc được file ảnh")
+            throw LCDError(message: L("Không đọc được file ảnh"))
         }
         let count = min(CGImageSourceGetCount(src), maxFrames)
         var frames: [Frame] = []
@@ -74,7 +81,7 @@ enum MediaLoader {
             guard let img = CGImageSourceCreateImageAtIndex(src, i, nil) else { continue }
             frames.append(Frame(img, delay: frameDelay(src, i)))
         }
-        if frames.isEmpty { throw LCDError(message: "File không có khung hình nào") }
+        if frames.isEmpty { throw LCDError(message: L("File không có khung hình nào")) }
         return Media(name: url.lastPathComponent, frames: frames)
     }
 
@@ -96,8 +103,8 @@ enum MediaLoader {
 
     private static func loadVideo(_ url: URL) throws -> Media {
         let asset = AVURLAsset(url: url)
-        let duration = CMTimeGetSeconds(asset.duration)
-        guard duration.isFinite, duration > 0 else { throw LCDError(message: "Không đọc được video") }
+        let duration = loadDuration(asset)
+        guard duration.isFinite, duration > 0 else { throw LCDError(message: L("Không đọc được video")) }
         let fps = 15.0
         let n = min(Int(duration * fps), 160)
         let step = duration / Double(max(1, n))
@@ -111,8 +118,20 @@ enum MediaLoader {
             let t = CMTime(seconds: Double(i) * step, preferredTimescale: 600)
             if let img = try? gen.copyCGImage(at: t, actualTime: nil) { frames.append(Frame(img, delay: step)) }
         }
-        if frames.isEmpty { throw LCDError(message: "Không tách được khung hình từ video") }
+        if frames.isEmpty { throw LCDError(message: L("Không tách được khung hình từ video")) }
         return Media(name: url.lastPathComponent, frames: frames)
+    }
+
+    /// `AVAsset.duration` is deprecated; bridge the async loader for this synchronous decode path.
+    private static func loadDuration(_ asset: AVURLAsset) -> Double {
+        final class Box: @unchecked Sendable { var seconds = Double.nan }
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        Task.detached {
+            if let d = try? await asset.load(.duration) { box.seconds = CMTimeGetSeconds(d) }
+            done.signal()
+        }
+        done.wait()
+        return box.seconds
     }
 }
 

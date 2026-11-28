@@ -16,6 +16,7 @@ rm build/YunziiMac-*
 swift tools/make-icon.swift build/AppIcon.iconset >/dev/null
 iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf build/AppIcon.iconset
+cp -R Resources/*.lproj "$APP/Contents/Resources/"
 
 VERSION="1.0"
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
@@ -34,7 +35,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>NSHumanReadableCopyright</key><string>© $YEAR — Màn hình LCD, đèn RGB và keymap cho bàn phím Yunzii AL80</string>
+  <key>CFBundleDevelopmentRegion</key><string>vi</string>
+  <key>CFBundleLocalizations</key><array><string>vi</string><string>en</string><string>zh-Hans</string><string>ja</string><string>ko</string></array>
+  <key>NSHumanReadableCopyright</key><string>© $YEAR — LCD screen, RGB lighting and keymap for YUNZII keyboards</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>

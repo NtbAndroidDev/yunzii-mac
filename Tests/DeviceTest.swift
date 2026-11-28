@@ -1,6 +1,6 @@
 // End-to-end tests against a real, USB-connected AL80. Run with ./device-test.sh <picture-file>.
 // Everything it changes is restored (lighting is never saved, the keymap key is put back);
-// the picture upload replaces the current picture and is recorded in the real library/history.
+// the picture upload replaces the current picture and is recorded in the real library.
 // Animations are NOT touched (they would overwrite the factory GIF / boot animation).
 
 import AppKit
@@ -50,19 +50,17 @@ struct DeviceTest {
         let scheduler = Scheduler(model: model, watcher: watcher)   // sees the keyboard "plug in" → auto time sync
 
         print("• Tự đồng bộ giờ khi cắm")
-        R.check(R.pump(10) { store.history.first?.action == "Tự đồng bộ giờ" && !model.busy },
+        R.check(R.pump(10) { model.status == "Đã tự đồng bộ giờ khi cắm bàn phím" && !model.busy },
                 "tự đồng bộ giờ khi phát hiện bàn phím")
 
-        // 1. Simple commands through the app's job runner (history is recorded).
+        // 1. Simple commands through the app's job runner.
         print("• Lệnh cơ bản")
-        let h0 = store.history.count
-        model.run("Đồng bộ giờ", on: dev, history: "Đồng bộ giờ") { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" }
+        model.run("Đồng bộ giờ", on: dev, toast: true) { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" }
         R.check(R.pump { !model.busy } && model.status == "Đã đồng bộ giờ", "đồng bộ giờ")
         model.switchPage(.home, device: dev)
         R.check(R.pump { !model.busy } && model.status.hasPrefix("Đã chuyển"), "chuyển trang Home")
-        R.check(store.history.count == h0 + 2 && store.history.first?.success == true, "lịch sử ghi 2 thao tác")
 
-        // 2. Picture upload end-to-end (load → render → upload → library + history).
+        // 2. Picture upload end-to-end (load → render → upload → library).
         if let picture {
             print("• Gửi ảnh tĩnh: \(URL(fileURLWithPath: picture).lastPathComponent)")
             model.load([URL(fileURLWithPath: picture)], device: dev)
@@ -74,7 +72,6 @@ struct DeviceTest {
             R.check(R.pump(60) { !model.busy }, "gửi xong trong \(Int(Date().timeIntervalSince(t0)))s")
             R.check(model.status == "Đã gửi ảnh lên bàn phím", "trạng thái: \(model.status)")
             R.check(store.items.count == n0 + 1, "ảnh được lưu vào thư viện")
-            R.check(store.history.first?.itemID == store.items.first?.id, "lịch sử liên kết ảnh trong thư viện")
             R.check(model.toast?.isError == false, "hiện thông báo thành công")
 
             // 3. Re-send from the library.
@@ -93,12 +90,11 @@ struct DeviceTest {
                 R.check(ScheduleLogic.isDue(rule, now: Date()), "lịch đến hạn")
                 scheduler.tick()
                 R.check(model.busy, "lịch bắt đầu gửi")
-                R.check(R.pump(60) { !model.busy } && store.history.first?.action == "Lịch: Gửi ảnh tĩnh" && store.history.first?.success == true,
-                        "lịch gửi xong, lịch sử: \(store.history.first?.action ?? "-")")
+                R.check(R.pump(60) { !model.busy } && store.item(item.id)?.uploads == 3,
+                        "lịch gửi xong: \(model.status)")
                 R.check(store.schedules.first { $0.id == rule.id }?.lastRun != nil, "ghi nhận lần chạy")
-                let n = store.history.count
                 scheduler.tick()
-                R.check(!model.busy && store.history.count == n, "không gửi lại lần hai trong cùng ngày")
+                R.check(!model.busy && store.item(item.id)?.uploads == 3, "không gửi lại lần hai trong cùng ngày")
                 store.deleteSchedule(rule.id)
                 store.delete(item.id)   // don't leave test copies in the real library
             }

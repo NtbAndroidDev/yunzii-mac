@@ -71,16 +71,38 @@ struct SelfTest {
             loaderTests(tmp)
             textTests()
             keycodeTests()
+            macroTests()
             layoutTests()
             deviceInfoTests()
             scheduleTests()
             modelTests()
             storeTests()
+            localizationTests()
         }
         try? FileManager.default.removeItem(at: tmp)
         let (p, f) = MainActor.assumeIsolated { (T.passed, T.failed) }
         print("\n\(f == 0 ? "✅" : "❌") \(p) passed, \(f) failed")
         exit(f == 0 ? 0 : 1)
+    }
+
+    // MARK: localization
+
+    @MainActor static func localizationTests() {
+        T.begin("Ngôn ngữ")
+        let n = 3, name = "Ảnh"
+        let a: LS = "Đã gửi \(n) lần"
+        T.eq(a.key, "Đã gửi %@ lần", "interpolation becomes %@ in the key")
+        T.eq(a.args, ["3"], "interpolated values are kept as arguments")
+        let b: LS = "\(n)% · \(name)"
+        T.eq(b.key, "%@%% · %@", "literal % is escaped only in interpolated keys")
+        let c: LS = "%.1f giây"
+        T.eq(c.key, "%.1f giây", "plain literal is the key as written")
+        T.eq(L("Đã gửi \(n) lần"), "Đã gửi 3 lần", "missing translation falls back to Vietnamese")
+        T.eq(Lang.format("Sent %@ times", ["3"]), "Sent 3 times", "%@ substitution")
+        T.eq(Lang.format("%2$@ → %1$@", ["a", "b"]), "b → a", "positional %N$@ substitution")
+        T.eq(Lang.format("%@%% done", ["50"]), "50% done", "%% becomes %")
+        T.eq(Lang.format("%@ %@", ["x"]), "x ", "missing argument is empty, not a crash")
+        T.check(Lang.available.contains { $0.code == "vi" } && Lang.available.count >= 5, "language list")
     }
 
     // MARK: protocol
@@ -213,6 +235,48 @@ struct SelfTest {
     }
 
     // MARK: keycodes
+
+    @MainActor static func macroTests() {
+        T.begin("Macro & mã nâng cao")
+        let m: [MacroStep] = [.text("git status\n"), .delay(250)] + Macros.shortcut(mods: [0xE3, 0xE1], key: 0x21)
+        let bytes = Macros.encode(m)
+        T.eq(Array(bytes.prefix(11)), Array("git status\n".utf8), "text is plain ASCII")
+        T.eq(Array(bytes[11..<18]), [0x01, 0x04, 0x32, 0x35, 0x30, 0x7C, 0x01], "delay = 01 04 digits '|'")
+        T.eq(Array(bytes.suffix(15)), [0x01, 0x02, 0xE3, 0x01, 0x02, 0xE1, 0x01, 0x01, 0x21, 0x01, 0x03, 0xE1, 0x01, 0x03, 0xE3],
+             "shortcut = down mods, tap, up mods reversed")
+        T.check(!bytes.contains(0), "no terminator inside a macro")
+        T.eq(Macros.decode(bytes[...]), m, "decode(encode(x)) == x")
+        T.eq(Macros.encode([.text("Xin chào ✓")]), Array("Xin cho ".utf8), "non-ASCII is dropped")
+
+        let all: [[MacroStep]] = [[.tap(0x04)], [], [.text("hi")]]
+        var buf = Macros.encode(all: all)
+        T.eq(buf, [0x01, 0x01, 0x04, 0, 0, 0x68, 0x69, 0], "macros joined with 00")
+        T.eq(Macros.usedLength(buf + [0, 0, 0], count: 3), 8, "used length stops at the last terminator")
+        buf += [0x41, 0x42, 0]                        // a 4th macro the editor does not show
+        T.eq(Macros.decode(buffer: buf, count: 3), all, "buffer split into count macros")
+        T.eq(Macros.decode(buffer: [0x41], count: 2), [[], []], "unterminated buffer gives empty macros")
+        T.eq(Macros.decode([0x01, 0x05, 0x10, 0x52][...]), [.raw([0x01, 0x05, 0x10, 0x52])], "16-bit action kept raw")
+        T.eq(Macros.encode([.raw([0x01, 0x05, 0x10, 0x52])]), [0x01, 0x05, 0x10, 0x52], "raw written back unchanged")
+
+        let old = [UInt8](repeating: 0, count: 60)
+        var new = old; new[30] = 1
+        T.eq(Macros.changedChunks(old: old, new: new), [28], "only the changed 28-byte chunk")
+        T.eq(Macros.changedChunks(old: Array(old.prefix(10)), new: old), [0, 28, 56], "chunks past the old data are written")
+
+        T.eq(KeyBuilder.make(.combo, mods: [.gui, .shift], key: 0x21, layer: 0), 0x0A21, "Cmd+Shift+4")
+        T.eq(KeyBuilder.make(.modTap, mods: [.ctrl], key: 0x29, layer: 0), 0x2129, "MT(Ctrl, Esc)")
+        T.eq(KeyBuilder.make(.modTap, mods: [.ctrl, .right], key: 0x29, layer: 0), 0x3129, "MT(RCtrl, Esc)")
+        T.eq(KeyBuilder.make(.layerTap, mods: [], key: 0x2C, layer: 2), 0x422C, "LT(2, Space)")
+        T.eq(KeyBuilder.make(.oneShotMod, mods: [.shift], key: 0, layer: 0), 0x52A2, "OSM(Shift)")
+        T.eq(KeyBuilder.make(.combo, mods: [], key: 0x04, layer: 0), nil, "combo needs a modifier")
+        T.eq(Keycodes.label(0x52A2), "OSShift", "OSM label")
+        for c: UInt16 in [0x0A21, 0x3129, 0x422C, 0x52A2] {
+            let p = KeyBuilder.parse(c)!
+            T.eq(KeyBuilder.make(p.kind, mods: p.mods, key: p.key, layer: p.layer), c, String(format: "parse/make 0x%04X", c))
+        }
+        T.check(Keycodes.macroKeys.allSatisfy { $0.entries.allSatisfy { $0.code >= 4 && $0.code <= 0xFF } }, "macro keys are 8-bit")
+        T.eq(Keycodes.categories(layers: 4, macros: 3).last?.entries.count, 5, "macro list follows the keyboard's count")
+    }
 
     @MainActor static func keycodeTests() {
         T.begin("Mã phím")
@@ -473,13 +537,7 @@ struct SelfTest {
         T.check(s.item(still.id) == nil, "delete removes item")
         T.check(!FileManager.default.fileExists(atPath: s.root.appendingPathComponent("items/\(still.id.uuidString)").path), "delete removes files")
 
-        s.log("Gửi ảnh tĩnh", "ok", item: item.id, success: true, device: "AL80")
-        s.log("Xoá GIF", "lỗi", success: false, device: "AL80")
-        T.eq(s.history.count, 2, "history entries")
-        T.eq(s.history.first?.action, "Xoá GIF", "newest history first")
-        T.check(s.history.last?.itemID == item.id, "history links library item")
-        s.clearHistory()
-        T.eq(s.history.count, 0, "clear history")
+        T.check(!FileManager.default.fileExists(atPath: s.root.appendingPathComponent("history.json").path), "no history file")
 
         let m = AppModel()
         s.saveProfile(m.currentProfile(named: "Mặc định"))

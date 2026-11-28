@@ -4,11 +4,28 @@ import SwiftUI
 enum TextMotion: String, CaseIterable, Identifiable {
     case still = "Đứng yên", left = "Chạy ngang", up = "Chạy dọc", bounce = "Nảy", blink = "Nhấp nháy"
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .still: return L("Đứng yên")
+        case .left: return L("Chạy ngang")
+        case .up: return L("Chạy dọc")
+        case .bounce: return L("Nảy")
+        case .blink: return L("Nhấp nháy")
+        }
+    }
 }
 
 enum TextFont: String, CaseIterable, Identifiable {
     case system = "Mặc định", rounded = "Tròn", serif = "Có chân", mono = "Đơn cách"
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: return L("Mặc định")
+        case .rounded: return L("Tròn")
+        case .serif: return L("Có chân")
+        case .mono: return L("Đơn cách")
+        }
+    }
 
     func font(size: CGFloat, bold: Bool) -> NSFont {
         let base = NSFont.systemFont(ofSize: size, weight: bold ? .heavy : .regular)
@@ -27,6 +44,12 @@ enum TextFont: String, CaseIterable, Identifiable {
 enum Background: String, CaseIterable, Identifiable {
     case solid = "Một màu", gradient = "Gradient"
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .solid: return L("Một màu")
+        case .gradient: return L("Chuyển màu")
+        }
+    }
 }
 
 struct TextSpec {
@@ -180,71 +203,71 @@ struct TextGeneratorView: View {
             HStack(alignment: .top, spacing: 20) {
                 previewPane
                 Form {
-                    Section("Nội dung") {
+                    Section(L("Nội dung")) {
                         TextEditor(text: $spec.text)
                             .font(.system(size: 15))
                             .frame(height: 60)
                         HStack {
-                            Button("Chèn emoji…") { NSApp.orderFrontCharacterPalette(nil) }
+                            Button(L("Chèn emoji…")) { NSApp.orderFrontCharacterPalette(nil) }
                             Spacer()
-                            Text("hoặc ⌃⌘Space").font(.caption).foregroundStyle(.secondary)
+                            Text(L("hoặc ⌃⌘Space")).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    Section("Chữ") {
-                        Picker("Kiểu chữ", selection: $spec.font) {
-                            ForEach(TextFont.allCases) { Text($0.rawValue).tag($0) }
+                    Section(L("Chữ")) {
+                        Picker(L("Kiểu chữ"), selection: $spec.font) {
+                            ForEach(TextFont.allCases) { Text($0.title).tag($0) }
                         }
                         HStack {
-                            Text("Cỡ")
+                            Text(L("Cỡ"))
                             Slider(value: $spec.size, in: 8...120)
                             Text("\(Int(spec.size))").monospacedDigit().frame(width: 30)
                         }
-                        Toggle("In đậm", isOn: $spec.bold)
-                        ColorPicker("Màu chữ", selection: $spec.color, supportsOpacity: false)
-                        Toggle("Viền chữ", isOn: $spec.outline)
+                        Toggle(L("In đậm"), isOn: $spec.bold)
+                        ColorPicker(L("Màu chữ"), selection: $spec.color, supportsOpacity: false)
+                        Toggle(L("Viền chữ"), isOn: $spec.outline)
                         if spec.outline {
-                            ColorPicker("Màu viền", selection: $spec.outlineColor, supportsOpacity: false)
+                            ColorPicker(L("Màu viền"), selection: $spec.outlineColor, supportsOpacity: false)
                         }
                     }
-                    Section("Nền") {
-                        Picker("Kiểu nền", selection: $spec.background) {
-                            ForEach(Background.allCases) { Text($0.rawValue).tag($0) }
+                    Section(L("Nền")) {
+                        Picker(L("Kiểu nền"), selection: $spec.background) {
+                            ForEach(Background.allCases) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.segmented)
-                        ColorPicker(spec.background == .solid ? "Màu nền" : "Màu 1", selection: $spec.bg1, supportsOpacity: false)
+                        ColorPicker(spec.background == .solid ? L("Màu nền") : L("Màu 1"), selection: $spec.bg1, supportsOpacity: false)
                         if spec.background == .gradient {
-                            ColorPicker("Màu 2", selection: $spec.bg2, supportsOpacity: false)
-                            Picker("Hướng", selection: $spec.angle) {
+                            ColorPicker(L("Màu 2"), selection: $spec.bg2, supportsOpacity: false)
+                            Picker(L("Hướng"), selection: $spec.angle) {
                                 Text("↓").tag(90); Text("→").tag(0); Text("↘").tag(-45); Text("↗").tag(45)
                             }
                             .pickerStyle(.segmented)
                         }
                     }
-                    Section("Chuyển động") {
-                        Picker("Hiệu ứng", selection: $spec.motion) {
-                            ForEach(TextMotion.allCases) { Text($0.rawValue).tag($0) }
+                    Section(L("Chuyển động")) {
+                        Picker(L("Hiệu ứng"), selection: $spec.motion) {
+                            ForEach(TextMotion.allCases) { Text($0.title).tag($0) }
                         }
                         if spec.motion == .left || spec.motion == .up {
                             HStack {
-                                Text("Bước chạy")
+                                Text(L("Bước chạy"))
                                 Slider(value: $spec.speed, in: 1...12, step: 1)
                                 Text("\(Int(spec.speed)) px").monospacedDigit().frame(width: 40)
                             }
                         }
                         if spec.motion != .still {
                             HStack {
-                                Text("Tốc độ")
+                                Text(L("Tốc độ"))
                                 Slider(value: Binding(get: { Double(fps) }, set: { fps = Int($0) }), in: 1...60, step: 1)
                                 Text("\(fps) fps").monospacedDigit().frame(width: 50)
                             }
                         }
                     }
-                    Section("Khung") {
-                        Picker("Vùng", selection: $spec.home) {
-                            Text("Màn chính \(screen.w)×\(screen.h)").tag(false)
-                            Text("Góc Home 96×64").tag(true)
+                    Section(L("Khung")) {
+                        Picker(L("Vùng"), selection: $spec.home) {
+                            Text(L("Màn chính \(screen.w)×\(screen.h)")).tag(false)
+                            Text(L("Góc Home 96×64")).tag(true)
                         }
-                        Toggle("Ngang (xoay 90° khi gửi)", isOn: $spec.landscape)
+                        Toggle(L("Ngang (xoay 90° khi gửi)"), isOn: $spec.landscape)
                     }
                 }
                 .formStyle(.grouped)
@@ -253,12 +276,12 @@ struct TextGeneratorView: View {
             .padding(16)
             Divider()
             HStack {
-                Text(frames.count > 1 ? "\(frames.count) khung" : "Ảnh tĩnh").foregroundStyle(.secondary)
+                Text(frames.count > 1 ? L("\(frames.count) khung") : L("Ảnh tĩnh")).foregroundStyle(.secondary)
                 Spacer()
-                Button("Huỷ") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Dùng ảnh này") {
+                Button(L("Huỷ")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Dùng ảnh này")) {
                     model.useGenerated(frames: frames, fps: fps, home: spec.home, landscape: spec.landscape,
-                                       name: "Chữ: \(spec.text.prefix(20))", device: watcher.device)
+                                       name: L("Chữ: \(spec.text.prefix(20))"), device: watcher.device)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

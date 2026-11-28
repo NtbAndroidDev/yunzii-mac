@@ -8,78 +8,87 @@ struct ScheduleView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var watcher: HIDWatcher
     @EnvironmentObject var scheduler: Scheduler
-    @AppStorage(Prefs.autoSyncKey) private var autoSync = true
     @AppStorage(Prefs.maxWritesKey) private var maxWrites = 6
     @State private var loginOn = LoginItem.isEnabled
-    @State private var loginError: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                settings
-                HStack {
-                    Text("Lịch đổi ảnh").font(.title3.weight(.semibold))
-                    Spacer()
-                    Button {
-                        store.addSchedule(ScheduleRule(itemID: store.items.first(where: \.favorite)?.id ?? store.items.first?.id))
-                    } label: { Label("Thêm lịch", systemImage: "plus") }
-                    .disabled(store.items.isEmpty)
+        Group {
+            if store.items.isEmpty {
+                EmptyState(icon: "calendar.badge.clock", title: L("Chưa có ảnh để đặt lịch"),
+                           message: L("Lịch đổi ảnh dùng các ảnh trong Thư viện. Gửi vài ảnh hoặc GIF lên bàn phím trước, rồi quay lại đây.")) {
+                    Button(L("Đi tới Gửi ảnh")) { model.tab = .send }.buttonStyle(.borderedProminent)
                 }
-                if store.items.isEmpty {
-                    hint("Thư viện đang trống. Gửi hoặc lưu vài ảnh/GIF trước, rồi quay lại đặt lịch.")
-                } else if store.schedules.isEmpty {
-                    hint("Chưa có lịch nào. Ví dụ: 08:00 các ngày T2–T6 hiện ảnh công việc, 20:00 hiện ảnh ngẫu nhiên trong Yêu thích.")
+            } else if store.schedules.isEmpty {
+                EmptyState(icon: "calendar.badge.plus", title: L("Chưa có lịch nào"),
+                           message: L("Ví dụ: 08:00 thứ 2 đến thứ 6 hiện ảnh công việc, 20:00 hiện ngẫu nhiên một ảnh trong Yêu thích.")) {
+                    Button(L("Thêm lịch đầu tiên"), action: add).buttonStyle(.borderedProminent)
                 }
-                ForEach(store.schedules) { r in ScheduleRow(rule: r) }
-            }
-            .padding(16)
-        }
-    }
-
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let (r, date) = scheduler.nextUp() {
-                Label("Lần đổi tiếp theo: \(viDate(date)) — \(name(for: r))", systemImage: "calendar.badge.clock")
-                    .font(.headline)
             } else {
-                Label("Chưa có lịch nào đang bật", systemImage: "calendar").font(.headline).foregroundStyle(.secondary)
-            }
-            Toggle(isOn: Binding(get: { loginOn }, set: { on in
-                do { try LoginItem.set(on); loginOn = LoginItem.isEnabled; loginError = nil }
-                catch { loginError = error.localizedDescription; loginOn = LoginItem.isEnabled }
-            })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Mở Yunzii for Mac khi đăng nhập macOS")
-                    Text("Lịch chỉ chạy khi app đang mở (đóng cửa sổ thì app vẫn chạy ở thanh menu).")
-                        .font(.caption).foregroundStyle(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        summary
+                        if !loginOn { loginWarning }
+                        ForEach(store.schedules) { r in ScheduleRow(rule: r) }
+                    }
+                    .padding(16)
                 }
             }
-            if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
-            Toggle("Tự đồng bộ giờ mỗi khi cắm bàn phím", isOn: $autoSync)
-            HStack {
-                Stepper(value: $maxWrites, in: 1...48) {
-                    Text("Giới hạn ghi theo lịch: \(maxWrites) lần/ngày")
-                }
-                .fixedSize()
-                Text("· hôm nay đã ghi \(scheduler.writesToday)").foregroundStyle(.secondary)
-                Spacer()
-            }
-            .help("Màn lưu ảnh vào flash; giới hạn này chống ghi quá nhiều nếu đặt lịch dày")
-            Text("Nếu đến giờ mà chưa cắm bàn phím, app sẽ gửi bù khi bạn cắm vào (trong vòng 12 giờ).")
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08)))
+        .toolbar {
+            ToolbarItem {
+                Button(action: add) { Label(L("Thêm lịch"), systemImage: "plus") }
+                    .help(L("Thêm lịch đổi ảnh"))
+                    .disabled(store.items.isEmpty)
+            }
+        }
+        .onAppear { loginOn = LoginItem.isEnabled }
     }
 
-    private func hint(_ s: String) -> some View {
-        Text(s).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.3), style: StrokeStyle(dash: [5, 4])))
+    private func add() {
+        store.addSchedule(ScheduleRule(itemID: store.items.first(where: \.favorite)?.id ?? store.items.first?.id))
+    }
+
+    private var summary: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "calendar.badge.clock").font(.title2).foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                if let (r, date) = scheduler.nextUp() {
+                    Text(L("Lần đổi tiếp theo: \(viDate(date))")).font(.headline)
+                    Text(name(for: r)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(L("Không có lịch nào đang bật")).font(.headline).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(L("Hôm nay đã ghi \(scheduler.writesToday)/\(maxWrites)")).font(.caption).monospacedDigit()
+                    .foregroundStyle(scheduler.writesToday >= maxWrites ? .orange : .secondary)
+                Button(L("Cài đặt…")) { openSettings() }.buttonStyle(.link).font(.caption)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08)))
+        .help(L("Nếu đến giờ mà chưa cắm bàn phím, app gửi bù khi bạn cắm vào (trong vòng 12 giờ)."))
+    }
+
+    private var loginWarning: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(L("Lịch chỉ chạy khi app đang mở. Bật \"Mở khi đăng nhập\" để không bị lỡ sau khi khởi động lại máy."))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button(L("Bật ngay")) {
+                try? LoginItem.set(true)
+                loginOn = LoginItem.isEnabled
+                if !loginOn { model.notify(L("Không bật được. Thử lại trong Cài đặt (⌘,)."), error: true) }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.1)))
     }
 
     private func name(for r: ScheduleRule) -> String {
-        r.itemID.map { store.item($0)?.name ?? "ảnh đã xoá" } ?? "ngẫu nhiên trong Yêu thích"
+        r.itemID.map { store.item($0)?.name ?? L("ảnh đã xoá") } ?? L("Ngẫu nhiên trong Yêu thích")
     }
 }
 
@@ -131,38 +140,38 @@ struct ScheduleRow: View {
 
             Menu {
                 Button { store.updateSchedule(rule.id) { $0.itemID = nil } } label: {
-                    Label("Ngẫu nhiên trong Yêu thích (\(store.items.filter(\.favorite).count))", systemImage: "dice")
+                    Label(L("Ngẫu nhiên trong Yêu thích (\(store.items.filter(\.favorite).count))"), systemImage: "dice")
                 }
                 Divider()
                 ForEach(store.items) { it in
                     Button(it.favorite ? "★ \(it.name)" : it.name) { store.updateSchedule(rule.id) { $0.itemID = it.id } }
                 }
             } label: {
-                Text(rule.itemID == nil ? "Ngẫu nhiên (Yêu thích)" : (item?.name ?? "Ảnh đã bị xoá — chọn lại"))
+                Text(rule.itemID == nil ? L("Ngẫu nhiên (Yêu thích)") : (item?.name ?? L("Ảnh đã bị xoá — chọn lại")))
                     .lineLimit(1)
                     .foregroundStyle(rule.itemID != nil && item == nil ? Color.red : Color.primary)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help(rule.itemID == nil ? "Mỗi lần chọn một ảnh khác trong mục Yêu thích" : (item?.targetTitle ?? ""))
+            .help(rule.itemID == nil ? L("Mỗi lần chọn một ảnh khác trong mục Yêu thích") : (item?.targetTitle ?? ""))
 
             Spacer()
 
             VStack(alignment: .trailing, spacing: 2) {
                 if let next = ScheduleLogic.nextRun(rule, after: Date()) {
-                    Text("Tới: \(viDate(next))").font(.caption).foregroundStyle(.secondary)
+                    Text(L("Tới: \(viDate(next))")).font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text(rule.weekdays.isEmpty ? "Chưa chọn ngày" : "Đang tắt").font(.caption).foregroundStyle(.orange)
+                    Text(rule.weekdays.isEmpty ? L("Chưa chọn ngày") : L("Đang tắt")).font(.caption).foregroundStyle(.orange)
                 }
                 if let last = rule.lastRun {
-                    Text("Lần cuối: \(viDate(last))").font(.caption2).foregroundStyle(.secondary)
+                    Text(L("Lần cuối: \(viDate(last))")).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             Button { scheduler.runNow(rule) } label: { Image(systemName: "play.fill") }
-                .help("Gửi thử ngay")
+                .help(L("Gửi thử ngay"))
                 .disabled(model.busy || watcher.device == nil)
             Button { store.deleteSchedule(rule.id) } label: { Image(systemName: "trash") }
-                .help("Xoá lịch")
+                .help(L("Xoá lịch"))
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(rule.enabled ? 0.08 : 0.03)))
@@ -189,45 +198,44 @@ struct MenuBarContent: View {
     @AppStorage(Prefs.autoSyncKey) private var autoSync = true
 
     var body: some View {
-        Text(watcher.device.map { "● \($0.name) — đã kết nối" } ?? "○ Chưa cắm bàn phím (USB)")
+        Text(watcher.device.map { L("● \($0.name) — đã kết nối") } ?? L("○ Chưa cắm bàn phím (USB)"))
         if model.busy { Text("⏳ \(model.status)") }
-        if let (_, date) = scheduler.nextUp() { Text("Lịch tới: \(viDate(date))") }
+        if let (_, date) = scheduler.nextUp() { Text(L("Lịch tới: \(viDate(date))")) }
         Divider()
-        Button("Mở Yunzii for Mac") { open(0) }
-        Button("Đồng bộ giờ") {
-            model.run("Đồng bộ giờ", on: watcher.device, history: "Đồng bộ giờ") { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" }
-        }
+        Button(L("Mở Yunzii for Mac")) { open(.send) }
+        Button(L("Đồng bộ giờ")) { model.syncTime(device: watcher.device) }
         .disabled(watcher.device == nil || model.busy)
-        Menu("Chuyển trang") {
+        Menu(L("Chuyển trang")) {
             ForEach(LCDDevice.Page.allCases, id: \.self) { p in
                 Button(p.title.prefix(1).uppercased() + p.title.dropFirst()) { model.switchPage(p, device: watcher.device) }
             }
         }
         .disabled(watcher.device == nil || model.busy)
-        Menu("Gửi nhanh") {
+        Menu(L("Gửi nhanh")) {
             let favs = store.items.filter(\.favorite)
             if !favs.isEmpty {
-                Section("Yêu thích") {
+                Section(L("Yêu thích")) {
                     ForEach(favs.prefix(10)) { it in Button("★ \(it.name)") { model.resend(it, device: watcher.device) } }
                 }
             }
-            Section("Gần đây") {
+            Section(L("Gần đây")) {
                 ForEach(store.items.filter { !$0.favorite }.prefix(8)) { it in
                     Button(it.name) { model.resend(it, device: watcher.device) }
                 }
             }
-            if store.items.isEmpty { Text("Thư viện trống") }
+            if store.items.isEmpty { Text(L("Thư viện trống")) }
         }
         .disabled(watcher.device == nil || model.busy)
         Divider()
-        Toggle("Tự đồng bộ giờ khi cắm", isOn: $autoSync)
-        Toggle("Mở khi đăng nhập", isOn: Binding(get: { LoginItem.isEnabled }, set: { try? LoginItem.set($0) }))
-        Button("Lịch đổi ảnh… (\(store.schedules.filter(\.enabled).count) đang bật)") { open(6) }
+        Toggle(L("Tự đồng bộ giờ khi cắm"), isOn: $autoSync)
+        Toggle(L("Mở khi đăng nhập"), isOn: Binding(get: { LoginItem.isEnabled }, set: { try? LoginItem.set($0) }))
+        Button(L("Lịch đổi ảnh… (\(store.schedules.filter(\.enabled).count) đang bật)")) { open(.schedule) }
+        Button(L("Cài đặt…")) { openSettings() }
         Divider()
-        Button("Thoát Yunzii for Mac") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button(L("Thoát Yunzii for Mac")) { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 
-    private func open(_ tab: Int) {
+    private func open(_ tab: AppTab) {
         model.tab = tab
         openWindow(id: "main")
         NSApp.activate(ignoringOtherApps: true)

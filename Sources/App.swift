@@ -24,10 +24,21 @@ struct AL80ScreenApp: App {
                 .environmentObject(model)
                 .environmentObject(Store.shared)
                 .environmentObject(scheduler)
-                .frame(minWidth: 960, minHeight: 760)
+                .frame(minWidth: 980, minHeight: 680)
         }
         .windowResizability(.contentMinSize)
         .commands { AppCommands(model: model, watcher: watcher) }
+
+        Window(L("Nhật ký thiết bị"), id: "log") {
+            LogView().environmentObject(model)
+        }
+        .defaultSize(width: 640, height: 360)
+
+        Settings {
+            SettingsView()
+                .environmentObject(model)
+                .environmentObject(scheduler)
+        }
 
         MenuBarExtra {
             MenuBarContent()
@@ -60,11 +71,11 @@ struct MenuBarLabel: View {
         Image(systemName: connected ? "keyboard.fill" : "keyboard")
             .onAppear {
                 // Window scenes may restore as closed; make sure a fresh launch shows the window.
+                // `Window` is a single-instance scene, so this only brings the existing window forward.
+                // (Its title follows the selected page, so it cannot be found by title.)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    if !NSApp.windows.contains(where: { $0.isVisible && $0.title == "Yunzii for Mac" }) {
-                        openWindow(id: "main")
-                        NSApp.activate(ignoringOtherApps: true)
-                    }
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .showMainWindow)) { _ in
@@ -74,41 +85,46 @@ struct MenuBarLabel: View {
     }
 }
 
+// MARK: navigation
+
 // MARK: menus & shortcuts
 
 struct AppCommands: Commands {
     @ObservedObject var model: AppModel
     @ObservedObject var watcher: HIDWatcher
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Mở ảnh / GIF / video…") { model.tab = 0; model.openPanel(append: false, device: watcher.device) }
+            Button(L("Mở ảnh / GIF / video…")) { model.tab = .send; model.openPanel(append: false, device: watcher.device) }
                 .keyboardShortcut("o")
-            Button("Tạo chữ / sticker…") { model.tab = 0; model.showTextGen = true }
+            Button(L("Tạo chữ / sticker…")) { model.tab = .send; model.showTextGen = true }
                 .keyboardShortcut("t")
-            Button("Dán ảnh từ clipboard") { model.tab = 0; model.pasteFromClipboard(device: watcher.device) }
+            Button(L("Dán ảnh từ clipboard")) { model.tab = .send; model.pasteFromClipboard(device: watcher.device) }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
+            Divider()
+            Button(L("Đóng ảnh đang sửa")) { model.clearMedia() }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+                .disabled(model.media == nil)
         }
-        CommandMenu("Bàn phím") {
-            Button("Gửi lên bàn phím") { model.upload(device: watcher.device) }
+        CommandMenu(L("Bàn phím")) {
+            Button(L("Gửi lên bàn phím")) { model.upload(device: watcher.device) }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model.busy || model.preview.isEmpty || watcher.device == nil)
-            Button("Lưu vào thư viện") { model.saveToLibrary() }
-                .keyboardShortcut("s")
-                .disabled(model.preview.isEmpty)
             Divider()
-            Button("Đồng bộ giờ") {
-                model.run("Đồng bộ giờ", on: watcher.device, history: "Đồng bộ giờ") { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" }
-            }
-            .disabled(watcher.device == nil || model.busy)
+            Button(L("Đồng bộ giờ")) { model.syncTime(device: watcher.device) }
+                .disabled(watcher.device == nil || model.busy)
             ForEach(LCDDevice.Page.allCases, id: \.self) { p in
-                Button("Chuyển sang \(p.title)") { model.switchPage(p, device: watcher.device) }
+                Button(L("Chuyển sang \(p.title)")) { model.switchPage(p, device: watcher.device) }
                     .disabled(watcher.device == nil || model.busy)
             }
+            Divider()
+            Button(L("Nhật ký thiết bị")) { openWindow(id: "log") }
+                .keyboardShortcut("l", modifiers: [.command, .option])
         }
         CommandGroup(before: .toolbar) {
             ForEach(Array(AppTab.allCases.enumerated()), id: \.offset) { i, t in
-                Button(t.title) { model.tab = i }
+                Button(t.title) { model.tab = t }
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
             }
             Divider()
@@ -116,70 +132,47 @@ struct AppCommands: Commands {
     }
 }
 
-enum AppTab: CaseIterable {
-    case send, library, history, lighting, keymap, device, schedule
-    var title: String { ["Gửi ảnh", "Thư viện", "Lịch sử", "Đèn RGB", "Keymap", "Thiết bị", "Lịch tự động"][AppTab.allCases.firstIndex(of: self)!] }
-    var icon: String { ["photo", "square.grid.2x2", "clock.arrow.circlepath", "lightbulb", "keyboard", "info.circle", "calendar.badge.clock"][AppTab.allCases.firstIndex(of: self)!] }
-}
-
-
 // MARK: main window
 
 struct ContentView: View {
     @EnvironmentObject var watcher: HIDWatcher
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var store: Store
-    @State private var dropHover = false
-    @State private var showLog = false
-    @State private var newProfileName = ""
-    @State private var askProfileName = false
     @State private var confirmClear: ClearKind?
 
     enum ClearKind: Identifiable { case pictures, gif; var id: Int { self == .pictures ? 0 : 1 } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            if watcher.device == nil { disconnectedBanner }
-            Divider()
-            TabView(selection: $model.tab) {
-                sendTab.tabItem { Label(AppTab.send.title, systemImage: AppTab.send.icon) }.tag(0)
-                LibraryView(openEditor: { model.tab = 0 })
-                    .tabItem { Label(AppTab.library.title, systemImage: AppTab.library.icon) }.tag(1)
-                HistoryView().tabItem { Label(AppTab.history.title, systemImage: AppTab.history.icon) }.tag(2)
-                LightingView().tabItem { Label(AppTab.lighting.title, systemImage: AppTab.lighting.icon) }.tag(3)
-                KeymapView().tabItem { Label(AppTab.keymap.title, systemImage: AppTab.keymap.icon) }.tag(4)
-                DeviceInfoView().tabItem { Label(AppTab.device.title, systemImage: AppTab.device.icon) }.tag(5)
-                ScheduleView().tabItem { Label(AppTab.schedule.title, systemImage: AppTab.schedule.icon) }.tag(6)
-            }
-            .padding(.top, 6)
-            Divider()
-            footer
+        NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+        } detail: {
+            detail
+                .navigationTitle(model.tab.title)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) { keyboardMenu }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if model.uploading { UploadHUD().transition(.move(edge: .bottom).combined(with: .opacity)) }
+                }
+                .animation(.spring(duration: 0.3), value: model.uploading)
         }
         .overlay(alignment: .top) { toastView }
         .animation(.spring(duration: 0.35), value: model.toast)
         .sheet(isPresented: $model.showTextGen) {
             TextGeneratorView().environmentObject(model).environmentObject(watcher)
         }
-        .alert("Lưu profile", isPresented: $askProfileName) {
-            TextField("Tên profile", text: $newProfileName)
-            Button("Lưu") {
-                let n = newProfileName.trimmingCharacters(in: .whitespaces)
-                if !n.isEmpty { store.saveProfile(model.currentProfile(named: n)); model.notify("Đã lưu profile \"\(n)\"") }
-            }
-            Button("Huỷ", role: .cancel) {}
-        } message: { Text("Lưu loại, đích gửi, căn chỉnh, xoay, tốc độ hiện tại để dùng lại.") }
-        .confirmationDialog(confirmClear == .gif ? "Xoá ảnh động trên trang GIF?" : "Xoá tất cả ảnh tĩnh trên bàn phím?",
+        .confirmationDialog(confirmClear == .gif ? L("Xoá ảnh động trên trang GIF?") : L("Xoá tất cả ảnh tĩnh trên bàn phím?"),
                             isPresented: Binding(get: { confirmClear != nil }, set: { if !$0 { confirmClear = nil } })) {
-            Button("Xoá", role: .destructive) {
+            Button(L("Xoá"), role: .destructive) {
                 if confirmClear == .gif {
-                    model.run("Xoá GIF", on: watcher.device, history: "Xoá GIF") { d, _ in try d.clearAnimation(); return "Đã xoá GIF" }
+                    model.run(L("Xoá GIF"), on: watcher.device, toast: true) { d, _ in try d.clearAnimation(); return L("Đã xoá GIF") }
                 } else {
-                    model.run("Xoá ảnh", on: watcher.device, history: "Xoá ảnh tĩnh") { d, _ in try d.clearPicture(times: 16); return "Đã xoá ảnh tĩnh" }
+                    model.run(L("Xoá ảnh"), on: watcher.device, toast: true) { d, _ in try d.clearPicture(times: 16); return L("Đã xoá ảnh tĩnh") }
                 }
                 confirmClear = nil
             }
-        } message: { Text("Không hoàn tác được trên bàn phím. Ảnh đã gửi vẫn còn trong Thư viện để gửi lại.") }
+        } message: { Text(L("Không hoàn tác được trên bàn phím. Ảnh đã gửi vẫn còn trong Thư viện để gửi lại.")) }
         .onChange(of: model.kind) { _ in model.rerender(device: watcher.device) }
         .onChange(of: model.target) { _ in model.rerender(device: watcher.device) }
         .onChange(of: model.fit) { _ in model.rerender(device: watcher.device) }
@@ -188,200 +181,37 @@ struct ContentView: View {
         .onAppear { DemoMode.apply(model: model, watcher: watcher) }
     }
 
-    // MARK: header
+    @ViewBuilder private var detail: some View {
+        switch model.tab {
+        case .send: SendView()
+        case .library: LibraryView()
+        case .schedule: ScheduleView()
+        case .lighting: LightingView()
+        case .keymap: KeymapView()
+        case .macros: MacroView()
+        case .device: DeviceInfoView()
+        }
+    }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(watcher.device == nil ? Color.red : Color.green)
-                    .frame(width: 9, height: 9)
-                    .shadow(color: watcher.device == nil ? .red : .green, radius: 3)
-                if let d = watcher.device {
-                    if watcher.devices.count > 1 {
-                        Picker("", selection: Binding(get: { watcher.device?.locationID }, set: { watcher.selectedLocation = $0 })) {
-                            ForEach(watcher.devices, id: \.locationID) { Text(watcher.displayName($0)).tag(Optional($0.locationID)) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    } else {
-                        Button { model.tab = 5 } label: { Text(d.name).font(.headline) }
-                            .buttonStyle(.plain)
-                            .help("Xem thông tin bàn phím (⌘6)")
-                    }
-                    Text("màn \(d.size.w)×\(d.size.h)")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                } else {
-                    Text("Chưa kết nối").font(.headline).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            Menu {
+    /// Actions on the keyboard screen itself; kept away from the Send button, destructive ones last.
+    private var keyboardMenu: some View {
+        Menu {
+            Section(L("Chuyển trang trên màn")) {
                 ForEach(LCDDevice.Page.allCases, id: \.self) { p in
                     Button(p.title.prefix(1).uppercased() + p.title.dropFirst()) { model.switchPage(p, device: watcher.device) }
                 }
-            } label: { Label("Chuyển trang", systemImage: "rectangle.stack") }
-                .fixedSize()
-            Button { model.run("Đồng bộ giờ", on: watcher.device, history: "Đồng bộ giờ") { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" } }
-                label: { Label("Đồng bộ giờ", systemImage: "clock") }
+            }
+            Button { model.syncTime(device: watcher.device) } label: { Label(L("Đồng bộ giờ"), systemImage: "clock") }
+            Divider()
+            Button(L("Xoá tất cả ảnh tĩnh…"), role: .destructive) { confirmClear = .pictures }
+            Button(L("Xoá ảnh động trang GIF…"), role: .destructive) { confirmClear = .gif }
+        } label: {
+            Label(L("Màn bàn phím"), systemImage: "rectangle.portrait.on.rectangle.portrait")
+                .labelStyle(.titleAndIcon)
         }
-        .disabled(model.busy)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
+        .help(watcher.device == nil ? L("Cắm bàn phím bằng cáp USB") : L("Chuyển trang, đồng bộ giờ, xoá ảnh trên bàn phím"))
+        .disabled(watcher.device == nil || model.busy)
     }
-
-    private var disconnectedBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "cable.connector").foregroundStyle(.orange)
-            Text("Chưa thấy bàn phím. Cắm cáp USB (chế độ dây) — Bluetooth và 2.4G không điều khiển được màn hình.")
-                .font(.callout)
-            Spacer()
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 7)
-        .background(Color.orange.opacity(0.12))
-    }
-
-    // MARK: send tab
-
-    private var sendTab: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 18) {
-                VStack(spacing: 10) {
-                    ScreenMockup(dropHover: dropHover)
-                        .onTapGesture { model.openPanel(append: false, device: watcher.device) }
-                    HStack(spacing: 8) {
-                        Button { model.openPanel(append: false, device: watcher.device) } label: { Label("Chọn file", systemImage: "folder") }
-                        Button { model.showTextGen = true } label: { Label("Tạo chữ", systemImage: "textformat") }
-                        Button { model.pasteFromClipboard(device: watcher.device) } label: { Image(systemName: "doc.on.clipboard") }
-                            .help("Dán ảnh từ clipboard (⌘⇧V)")
-                    }
-                    if let m = model.media {
-                        Text("\(m.name) · \(m.frames.count) khung")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle).frame(width: 290)
-                    }
-                }
-                controls
-            }
-            .padding([.horizontal, .top], 16)
-            .padding(.bottom, 8)
-
-            if model.media != nil {
-                FrameStrip().padding(.horizontal, 16).padding(.bottom, 10)
-            } else {
-                QuickStartView().padding(.horizontal, 16).padding(.bottom, 12)
-            }
-        }
-        .onDrop(of: [.fileURL], isTargeted: $dropHover) { providers in
-            model.loadDropped(providers, append: false, device: watcher.device)
-            return true
-        }
-        .overlay { if model.uploading { UploadOverlay() } }
-    }
-
-    // MARK: controls
-
-    private var controls: some View {
-        Form {
-            Section {
-                LabeledContent("Profile") {
-                    Menu {
-                        if store.profiles.isEmpty { Text("Chưa có profile") }
-                        ForEach(store.profiles) { p in Button(p.name) { model.apply(p, device: watcher.device) } }
-                        Divider()
-                        Button("Lưu cài đặt hiện tại…") { newProfileName = ""; askProfileName = true }
-                        if !store.profiles.isEmpty {
-                            Menu("Xoá profile") {
-                                ForEach(store.profiles) { p in Button(p.name, role: .destructive) { store.deleteProfile(p.id) } }
-                            }
-                        }
-                    } label: { Label("Chọn", systemImage: "slider.horizontal.3") }
-                    .fixedSize()
-                }
-                Picker("Loại", selection: $model.kind) {
-                    ForEach(UploadKind.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if model.kind == .animation {
-                    Picker("Gửi tới", selection: $model.target) {
-                        ForEach(AnimationTarget.allCases) { t in Text("\(t.title) (≤\(t.frameLimit) khung)").tag(t) }
-                    }
-                    LabeledContent("Tốc độ") {
-                        HStack {
-                            Slider(value: Binding(get: { Double(model.fps) }, set: { model.fps = Int($0) }), in: 1...60, step: 1)
-                            Text("\(model.fps) fps").monospacedDigit().frame(width: 50, alignment: .trailing)
-                        }
-                    }
-                } else {
-                    Toggle("Thay ảnh hiện tại", isOn: $model.replacePicture)
-                        .help("Tắt = thêm vào danh sách ảnh để chuyển qua lại bằng phím tắt trên bàn phím")
-                    if let m = model.media, m.frames.count > 1 {
-                        Label("Ảnh tĩnh chỉ gửi khung đầu tiên", systemImage: "info.circle").font(.caption).foregroundStyle(.orange)
-                    }
-                }
-            }
-
-            Section("Khung hình") {
-                Picker("Căn chỉnh", selection: $model.fit) {
-                    ForEach(Fit.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Picker("Xoay", selection: $model.rotation) {
-                    Text("0°").tag(0); Text("90°").tag(1); Text("180°").tag(2); Text("270°").tag(3)
-                }
-                .pickerStyle(.segmented)
-                LabeledContent("Ghép ảnh tĩnh") {
-                    Stepper(value: $model.stillDelay, in: 0.1...10, step: 0.1) {
-                        Text(String(format: "%.1f giây / ảnh", model.stillDelay)).monospacedDigit()
-                    }
-                }
-                .help("Thời gian mỗi ảnh khi thả nhiều ảnh tĩnh để ghép thành GIF")
-            }
-
-            Section {
-                HStack(spacing: 8) {
-                    Button {
-                        model.upload(device: watcher.device)
-                    } label: {
-                        VStack(spacing: 1) {
-                            Label("Gửi lên bàn phím", systemImage: "arrow.up.circle.fill").font(.headline)
-                            if !model.preview.isEmpty {
-                                Text("≈ \(formatDuration(model.estimatedSeconds(device: watcher.device))) · ⌘↩")
-                                    .font(.caption2).opacity(0.85)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(model.busy || model.preview.isEmpty || watcher.device == nil)
-                    .help(watcher.device == nil ? "Chưa thấy bàn phím" : model.preview.isEmpty ? "Chưa có ảnh" : "Gửi (⌘↩)")
-
-                    Button { model.saveToLibrary() } label: {
-                        Image(systemName: "tray.and.arrow.down").frame(minHeight: 34)
-                    }
-                    .controlSize(.large)
-                    .help("Lưu vào thư viện, không gửi (⌘S)")
-                    .disabled(model.preview.isEmpty)
-                }
-                HStack {
-                    Button("Xoá ảnh tĩnh…") { confirmClear = .pictures }
-                    Button("Xoá GIF…") { confirmClear = .gif }
-                    Spacer()
-                    Label("Lưu vào flash — đừng gửi liên tục", systemImage: "exclamationmark.triangle")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-                .disabled(model.busy || watcher.device == nil)
-            }
-        }
-        .formStyle(.grouped)
-        .frame(minWidth: 440)
-    }
-
-    // MARK: toast & footer
 
     @ViewBuilder private var toastView: some View {
         if let t = model.toast {
@@ -395,222 +225,167 @@ struct ContentView: View {
             .background(.regularMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(t.isError ? Color.red.opacity(0.5) : Color.secondary.opacity(0.2)))
             .shadow(radius: 8, y: 3)
-            .padding(.top, 56)
+            .padding(.top, 8)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(model.status).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                Spacer()
-                Toggle("Log HID", isOn: $model.verbose).toggleStyle(.checkbox).font(.caption)
-                Button(showLog ? "Ẩn log" : "Hiện log") { showLog.toggle() }.buttonStyle(.link)
-            }
-            if showLog {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            ForEach(Array(model.logLines.enumerated()), id: \.offset) { i, line in
-                                Text(line).font(.system(.caption, design: .monospaced)).textSelection(.enabled).id(i)
-                            }
-                        }
-                    }
-                    .frame(height: 100)
-                    .onChange(of: model.logLines.count) { n in proxy.scrollTo(n - 1, anchor: .bottom) }
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 8)
-    }
 }
 
-// MARK: screen mockup (preview inside a keyboard-screen bezel)
+// MARK: sidebar
 
-struct ScreenMockup: View {
+struct Sidebar: View {
     @EnvironmentObject var model: AppModel
-    @EnvironmentObject var watcher: HIDWatcher
-    let dropHover: Bool
-
-    var body: some View {
-        let size = model.targetSize(for: watcher.device)
-        let scale = min(250.0 / Double(size.h), 230.0 / Double(size.w), 3.0)
-        let w = Double(size.w) * scale, h = Double(size.h) * scale
-        VStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.10)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: w + 34, height: h + 34)
-                    .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
-                RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(dropHover ? Color.accentColor : Color.white.opacity(0.08), lineWidth: dropHover ? 3 : 1)
-                    .frame(width: w + 34, height: h + 34)
-                ZStack {
-                    Color.black
-                    if model.preview.isEmpty {
-                        VStack(spacing: 6) {
-                            Image(systemName: dropHover ? "arrow.down.circle.fill" : "photo.on.rectangle.angled")
-                                .font(.system(size: 30))
-                            Text(dropHover ? "Thả vào đây" : "Thả ảnh, GIF\nhoặc video")
-                                .font(.caption.weight(.semibold))
-                                .multilineTextAlignment(.center)
-                        }
-                        .foregroundStyle(.white.opacity(0.55))
-                    } else {
-                        PreviewPlayer(frames: model.preview.map(\.image), fps: model.kind == .animation ? model.fps : 1)
-                    }
-                }
-                .frame(width: w, height: h)
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-            }
-            .frame(width: 290, height: 290)
-            .contentShape(Rectangle())
-            Text("Xem trước \(size.w)×\(size.h)\(model.kind == .animation && model.preview.count > 1 ? " · \(model.preview.count) khung" : "")")
-                .font(.caption2).foregroundStyle(.secondary)
-        }
-    }
-}
-
-// MARK: quick start + recent uploads (shown when nothing is loaded)
-
-struct QuickStartView: View {
-    @EnvironmentObject var model: AppModel
-    @EnvironmentObject var watcher: HIDWatcher
     @EnvironmentObject var store: Store
+    @EnvironmentObject var scheduler: Scheduler
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                card("folder.fill", "Mở ảnh / GIF / video", "Hoặc kéo thả vào cửa sổ · ⌘O", .blue) {
-                    model.openPanel(append: false, device: watcher.device)
-                }
-                card("square.stack.3d.up.fill", "Ghép nhiều ảnh", "Chọn nhiều ảnh → thành GIF", .purple) {
-                    model.openPanel(append: false, device: watcher.device)
-                }
-                card("textformat", "Tạo chữ / sticker", "Chữ chạy, emoji, gradient · ⌘T", .pink) {
-                    model.showTextGen = true
-                }
+        List(selection: Binding<AppTab?>(get: { model.tab }, set: { if let t = $0 { model.tab = t } })) {
+            Section(L("Màn hình LCD")) {
+                ForEach(AppTab.screenGroup) { row($0) }
             }
-            if !store.items.isEmpty {
-                HStack {
-                    Text("Gần đây").font(.headline)
-                    Spacer()
-                    Button("Xem thư viện") { model.tab = 1 }.buttonStyle(.link)
-                }
-                ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
-                        ForEach(store.items.prefix(10)) { it in RecentTile(item: it) }
-                    }
-                }
+            Section(L("Bàn phím")) {
+                ForEach(AppTab.keyboardGroup) { row($0) }
             }
         }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { DeviceCard() }
     }
 
-    private func card(_ icon: String, _ title: String, _ sub: String, _ tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.title2).foregroundStyle(tint).frame(width: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.callout.weight(.semibold))
-                    Text(sub).font(.caption).foregroundStyle(.secondary)
+    private func row(_ t: AppTab) -> some View {
+        Label(t.title, systemImage: t.icon)
+            .badge(badge(t))
+            .tag(t)
+    }
+
+    private func badge(_ t: AppTab) -> Int {
+        switch t {
+        case .library: return store.items.count
+        case .schedule: return store.schedules.filter(\.enabled).count
+        default: return 0
+        }
+    }
+}
+
+/// Connection status at the bottom of the sidebar: which keyboard, or how to connect one.
+struct DeviceCard: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var watcher: HIDWatcher
+
+    var body: some View {
+        let dev = watcher.device
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(dev == nil ? Color.orange : Color.green)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: dev == nil ? .orange : .green, radius: 3)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(dev?.name ?? L("Chưa kết nối")).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(dev.map { L("Màn \($0.size.w)×\($0.size.h) · USB") } ?? L("Cắm cáp USB (chế độ dây)"))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 10).fill(tint.opacity(0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(0.25)))
-            .contentShape(Rectangle())
+            if watcher.devices.count > 1 {
+                Picker("", selection: Binding(get: { watcher.device?.locationID }, set: { watcher.selectedLocation = $0 })) {
+                    ForEach(watcher.devices, id: \.locationID) { Text(watcher.displayName($0)).tag(Optional($0.locationID)) }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+            }
+            if dev == nil {
+                Text(L("Bluetooth và 2.4G không điều khiển được màn hình."))
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if model.busy && !model.uploading {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(model.status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.1)))
+        .padding(10)
+        .contentShape(Rectangle())
+        .onTapGesture { if dev != nil { model.tab = .device } }
+        .help(dev == nil ? "" : L("Xem thông tin bàn phím"))
     }
 }
 
-struct RecentTile: View {
-    @EnvironmentObject var model: AppModel
-    @EnvironmentObject var watcher: HIDWatcher
-    @EnvironmentObject var store: Store
-    let item: LibraryItem
-    @State private var thumb: CGImage?
-    @State private var hover = false
+// MARK: upload progress (visible on every page; uploads can start from Library, schedule or menu bar)
 
-    var body: some View {
-        VStack(spacing: 4) {
-            ZStack {
-                Color.black
-                if let thumb { Image(decorative: thumb, scale: 1).resizable().interpolation(.none).aspectRatio(contentMode: .fit) }
-                if hover {
-                    Color.black.opacity(0.45)
-                    Image(systemName: "arrow.up.circle.fill").font(.title).foregroundStyle(.white)
-                }
-            }
-            .frame(width: 54, height: 80)
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            Text(item.name).font(.caption2).lineLimit(1).frame(width: 70)
-        }
-        .onHover { hover = $0 }
-        .onTapGesture { model.resend(item, device: watcher.device) }
-        .help("Bấm để gửi lại \"\(item.name)\"")
-        .contextMenu {
-            Button("Gửi lại") { model.resend(item, device: watcher.device) }
-            Button("Mở để sửa") { model.openForEditing(item, device: watcher.device) }
-        }
-        .onAppear {
-            if thumb == nil {
-                let f = store.frames(for: item)
-                thumb = f.isEmpty ? nil : f[min(item.posterIndex, f.count - 1)]
-            }
-        }
-    }
-}
-
-// MARK: upload overlay
-
-struct UploadOverlay: View {
+struct UploadHUD: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.35).ignoresSafeArea()
-            VStack(spacing: 14) {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Đang gửi lên bàn phím").font(.headline)
-                }
-                if let p = model.progress {
-                    ProgressView(value: p).frame(width: 300)
-                    HStack {
-                        Text(model.status).monospacedDigit()
-                        Spacer()
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            if let r = model.remainingSeconds() { Text("còn ≈ \(formatDuration(r))").monospacedDigit() }
+        HStack(spacing: 14) {
+            Image(systemName: "arrow.up.circle.fill").font(.title2).foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(L("Đang gửi lên bàn phím")).font(.callout.weight(.semibold))
+                    Text("· \(model.status)").font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    Spacer()
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        if let r = model.remainingSeconds() {
+                            Text(L("còn ≈ \(formatDuration(r))")).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
-                    .font(.caption).foregroundStyle(.secondary).frame(width: 300)
-                } else {
-                    ProgressView().progressViewStyle(.linear).frame(width: 300)
-                    Text(model.status).font(.caption).foregroundStyle(.secondary)
                 }
-                Label("Đừng rút cáp trong lúc gửi", systemImage: "cable.connector").font(.caption).foregroundStyle(.orange)
-                Button("Huỷ") { model.cancel() }.keyboardShortcut(.cancelAction)
+                if let p = model.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
+                Label(L("Đừng rút cáp trong lúc gửi"), systemImage: "cable.connector")
+                    .font(.caption2).foregroundStyle(.orange)
             }
-            .padding(22)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .shadow(radius: 20)
+            Button(L("Huỷ")) { model.cancel() }.keyboardShortcut(.cancelAction)
         }
-        .transition(.opacity)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
+// MARK: log window
+
+struct LogView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(model.logLines.enumerated()), id: \.offset) { i, line in
+                            Text(line).font(.system(.caption, design: .monospaced)).textSelection(.enabled).id(i)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                }
+                .onChange(of: model.logLines.count) { n in proxy.scrollTo(n - 1, anchor: .bottom) }
+            }
+            Divider()
+            HStack {
+                Toggle(L("Ghi chi tiết gói HID"), isOn: $model.verbose).toggleStyle(.checkbox)
+                Spacer()
+                Button(L("Sao chép")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(model.logLines.joined(separator: "\n"), forType: .string)
+                }
+                Button(L("Xoá")) { model.logLines = [] }
+            }
+            .controlSize(.small)
+            .padding(8)
+        }
     }
 }
 
 // MARK: demo mode (used for screenshots / UI tests)
-// AL80_DEMO_TAB=<0-4>  AL80_DEMO_FILES=<path[:path...]>  AL80_DEMO_SHEET=text  AL80_DEMO_SELECT=<n>
+// AL80_DEMO_TAB=<0-5>  AL80_DEMO_FILES=<path[:path...]>  AL80_DEMO_SHEET=text  AL80_DEMO_SELECT=<n>
 
 enum DemoMode {
     @MainActor static func apply(model: AppModel, watcher: HIDWatcher) {
         let env = ProcessInfo.processInfo.environment
-        if let t = env["AL80_DEMO_TAB"], let i = Int(t) { model.tab = i }
+        if let t = env["AL80_DEMO_TAB"], let i = Int(t), AppTab.allCases.indices.contains(i) { model.tab = AppTab.allCases[i] }
         if let f = env["AL80_DEMO_FILES"], !f.isEmpty {
             model.load(f.split(separator: ":").map { URL(fileURLWithPath: String($0)) }, device: watcher.device)
             if let s = env["AL80_DEMO_SELECT"], let n = Int(s) {

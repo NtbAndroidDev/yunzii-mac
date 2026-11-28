@@ -23,9 +23,7 @@ struct DeviceInfoView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if watcher.device == nil {
-                    Label("Cắm bàn phím bằng cáp USB để xem thông tin", systemImage: "cable.connector")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 200)
+                    ConnectPrompt(what: L("xem thông tin và thử phím")).frame(minHeight: 400)
                 } else {
                     cards
                     keyTester
@@ -42,64 +40,64 @@ struct DeviceInfoView: View {
 
     private var cards: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            card("Bàn phím", "keyboard") {
-                row("Tên", info?.product ?? watcher.device?.name ?? "—")
-                row("Hãng (chip)", info.map { $0.manufacturer.isEmpty ? "—" : $0.manufacturer } ?? "—")
+            card(L("Bàn phím"), "keyboard") {
+                row(L("Tên"), info?.product ?? watcher.device?.name ?? "—")
+                row(L("Hãng (chip)"), info.map { $0.manufacturer.isEmpty ? "—" : $0.manufacturer } ?? "—")
                 row("VID : PID", info.map { String(format: "%04X : %04X", $0.vendorID, $0.productID) } ?? "—")
-                row("Firmware", info.map { "v\($0.firmwareText)" } ?? "—")
-                row("Kết nối", info.map { "\($0.transport) (dây)" } ?? "—")
+                row(L("Firmware"), info.map { "v\($0.firmwareText)" } ?? "—")
+                row(L("Kết nối"), info.map { L("\($0.transport) (dây)") } ?? "—")
             }
-            card("Màn hình LCD", "rectangle.portrait") {
+            card(L("Màn hình LCD"), "rectangle.portrait") {
                 let s: (w: Int, h: Int) = watcher.device?.size ?? (96, 160)
-                row("Kích thước", "\(s.w)×\(s.h) · RGB565")
-                row("Trang GIF / khởi động", "≤\(AnimationTarget.gif.frameLimit) / ≤\(AnimationTarget.boot.frameLimit) khung")
-                row("Góc Home", "96×64 · ≤\(AnimationTarget.home.frameLimit) khung")
-                if let last = store.history.first(where: { $0.action.hasPrefix("Gửi") && $0.success }) {
-                    row("Gửi gần nhất", "\(store.item(last.itemID)?.name ?? last.action) · \(viDate(last.date))")
+                row(L("Kích thước"), "\(s.w)×\(s.h) · RGB565")
+                row(L("Trang GIF / khởi động"), L("≤\(AnimationTarget.gif.frameLimit) / ≤\(AnimationTarget.boot.frameLimit) khung"))
+                row(L("Góc Home"), L("96×64 · ≤\(AnimationTarget.home.frameLimit) khung"))
+                if let last = store.items.filter({ $0.lastUploaded != nil }).max(by: { $0.lastUploaded! < $1.lastUploaded! }) {
+                    row(L("Gửi gần nhất"), "\(last.name) · \(viDate(last.lastUploaded!))")
                 } else {
-                    row("Gửi gần nhất", "—")
+                    row(L("Gửi gần nhất"), "—")
                 }
             }
-            card("Pin", "battery.75percent") {
-                Text("Firmware gốc không cho máy tính đọc % pin qua USB (kể cả app Windows chính hãng). Bàn phím chỉ hiện pin trên trang Home của màn LCD.")
+            card(L("Pin"), "battery.75percent") {
+                Text(L("Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Bàn phím chỉ hiện pin trên trang Home của màn LCD."))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button { model.switchPage(.home, device: watcher.device) } label: {
-                    Label("Xem pin trên màn bàn phím", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                    Label(L("Xem pin trên màn bàn phím"), systemImage: "rectangle.portrait.on.rectangle.portrait")
                 }
                 .controlSize(.small)
                 .disabled(model.busy)
             }
             card("Firmware QMK / VIA", "cpu") {
-                row("Giao thức VIA", info.map { "v\($0.viaProtocol)" } ?? "—")
-                row("Layer", info.map { "\($0.layers)" } ?? "—")
-                row("Macro", info.map { "\($0.macroCount) macro · \($0.macroBuffer.formatted()) byte" } ?? "—")
+                row(L("Giao thức VIA"), info.map { "v\($0.viaProtocol)" } ?? "—")
+                row(L("Layer"), info.map { "\($0.layers)" } ?? "—")
+                row(L("Macro"), info.map { L("\($0.macroCount) macro · \($0.macroBuffer.formatted()) byte") } ?? "—")
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    row("Đã bật", info.map { uptimeText($0, now: ctx.date) } ?? "—")
+                    row(L("Thời gian chạy"), info.map { uptimeText($0, now: ctx.date) } ?? "—")
                 }
             }
-            card("Đèn", "lightbulb") {
+            card(L("Đèn"), "lightbulb") {
                 if let l = lighting {
-                    row("Độ sáng", "\(l.brightness * 100 / 255)%")
-                    row("Hiệu ứng", l.effect < LightingView.matrixEffects.count ? LightingView.matrixEffects[l.effect] : "Hiệu ứng \(l.effect)")
+                    row(L("Độ sáng"), "\(l.brightness * 100 / 255)%")
+                    row(L("Hiệu ứng"), l.effect < LightingView.matrixEffects.count ? LightingView.matrixEffects[l.effect] : L("Hiệu ứng \(l.effect)"))
                     HStack {
-                        Text("Màu").foregroundStyle(.secondary)
+                        Text(L("Màu")).foregroundStyle(.secondary)
                         Spacer()
                         Circle().fill(Color(hue: Double(l.hue) / 255, saturation: Double(l.sat) / 255, brightness: 1))
                             .frame(width: 14, height: 14)
                     }
                     .font(.callout)
                 } else {
-                    row("Trạng thái", "—")
+                    row(L("Trạng thái"), "—")
                 }
-                Button("Chỉnh đèn…") { model.tab = 3 }.controlSize(.small)
+                Button(L("Chỉnh đèn…")) { model.tab = .lighting }.controlSize(.small)
             }
-            card("Ứng dụng", "app.badge") {
-                row("Thư viện", "\(store.items.count) ảnh/GIF")
-                row("Lịch sử", "\(store.history.count) thao tác")
-                row("Profile", "\(store.profiles.count)")
+            card(L("Ứng dụng"), "app.badge") {
+                row(L("Thư viện"), L("\(store.items.count) ảnh/GIF"))
+                row(L("Preset"), "\(store.profiles.count)")
+                row(L("Lịch đổi ảnh"), L("\(store.schedules.filter(\.enabled).count) đang bật"))
                 HStack {
-                    Button("Làm mới") { load() }.controlSize(.small)
+                    Button(L("Làm mới")) { load() }.controlSize(.small)
                     if let error { Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1) }
                 }
             }
@@ -129,7 +127,7 @@ struct DeviceInfoView: View {
     private func uptimeText(_ i: LCDDevice.Info, now: Date) -> String {
         let s = Int(Double(i.uptimeMs) / 1000 + now.timeIntervalSince(i.readAt))
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
-        return h > 0 ? "\(h) giờ \(m) phút" : "\(m) phút \(sec) giây"
+        return h > 0 ? L("\(h) giờ \(m) phút") : L("\(m) phút \(sec) giây")
     }
 
     // MARK: key tester
@@ -137,14 +135,14 @@ struct DeviceInfoView: View {
     private var keyTester: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Thử phím", systemImage: "keyboard.badge.ellipsis").font(.headline)
-                Text("Nhấn các phím trên bàn phím — phím đang nhấn sáng xanh dương, phím đã thử chuyển xanh lá.")
+                Label(L("Thử phím"), systemImage: "keyboard.badge.ellipsis").font(.headline)
+                Text(L("Nhấn các phím trên bàn phím — phím đang nhấn sáng xanh dương, phím đã thử chuyển xanh lá."))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Text("\(tested.count)/\(AL80Layout.keys.count)").monospacedDigit().foregroundStyle(.secondary)
-                Toggle("Bật", isOn: $testing).toggleStyle(.switch).controlSize(.small)
+                Toggle(L("Bật"), isOn: $testing).toggleStyle(.switch).controlSize(.small)
                     .onChange(of: testing) { on in on ? startPolling() : stopPolling() }
-                Button("Làm lại") { tested = [] }.controlSize(.small)
+                Button(L("Làm lại")) { tested = [] }.controlSize(.small)
             }
             if watcher.device?.pid == LCD.al80PID {
                 KeyboardCanvas { i, k in
@@ -157,10 +155,10 @@ struct DeviceInfoView: View {
                 .frame(maxWidth: 820)
                 .frame(maxWidth: .infinity)
             } else {
-                Text("Sơ đồ phím hiện chỉ có cho AL80").foregroundStyle(.secondary)
+                Text(L("Sơ đồ phím hiện chỉ có cho AL80")).foregroundStyle(.secondary)
             }
             if !pressed.isEmpty {
-                Text("Đang nhấn: " + AL80Layout.keys.enumerated()
+                Text(L("Đang nhấn: ") + AL80Layout.keys.enumerated()
                     .filter { pressed.contains($0.element.row * cols + $0.element.col) }
                     .map { $0.offset < labels.count ? Keycodes.label(labels[$0.offset]) : "\($0.element.row),\($0.element.col)" }
                     .joined(separator: " + "))

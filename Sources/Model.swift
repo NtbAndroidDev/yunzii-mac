@@ -6,6 +6,39 @@ enum UploadKind: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Where the image ends up on the keyboard screen. Replaces the separate kind + target choice in the UI.
+enum Destination: CaseIterable, Identifiable {
+    case picture, gif, boot, home
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .picture: return L("Trang ảnh")
+        case .gif: return L("Trang GIF")
+        case .boot: return L("Khởi động")
+        case .home: return L("Góc Home")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .picture: return "photo"
+        case .gif: return "play.rectangle.fill"
+        case .boot: return "power"
+        case .home: return "house.fill"
+        }
+    }
+
+    func subtitle(screen: (w: Int, h: Int)) -> String {
+        switch self {
+        case .picture: return L("Ảnh tĩnh \(screen.w)×\(screen.h)")
+        case .gif: return L("Ảnh động · tối đa \(AnimationTarget.gif.frameLimit) khung")
+        case .boot: return L("Hoạt ảnh khi bật · \(AnimationTarget.boot.frameLimit) khung")
+        case .home: return L("Góc nhỏ 96×64 · \(AnimationTarget.home.frameLimit) khung")
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var media: Media?
@@ -20,15 +53,18 @@ final class AppModel: ObservableObject {
     @Published var selection: Set<UUID> = []
     @Published var busy = false
     @Published var progress: Double?
-    @Published var status = "Kéo thả ảnh / GIF / video vào khung bên trái (thả nhiều file để ghép thành GIF)"
+    @Published var status = L("Kéo thả ảnh / GIF / video vào khung bên trái (thả nhiều file để ghép thành GIF)")
     @Published var logLines: [String] = []
     @Published var verbose = false
-    @Published var tab = 0
+    @Published var tab: AppTab = .send
     @Published var showTextGen = false
     @Published var toast: Toast?
     @Published var uploading = false
     @Published var uploadStart: Date?
-    @Published var stillDelay = 1.0           // seconds per still image when combining files
+    /// Seconds per still image when several stills are combined into an animation (Settings).
+    @Published var stillDelay = UserDefaults.standard.object(forKey: "stillDelay") as? Double ?? 1.0 {
+        didSet { UserDefaults.standard.set(stillDelay, forKey: "stillDelay") }
+    }
     @Published private(set) var canUndo = false
 
     private var undoStack: [[Frame]] = [] { didSet { canUndo = !undoStack.isEmpty } }
@@ -42,6 +78,30 @@ final class AppModel: ObservableObject {
     }
 
     func frameLimit() -> Int { kind == .picture ? 1 : target.frameLimit }
+
+    var destination: Destination {
+        get {
+            guard kind == .animation else { return .picture }
+            switch target { case .gif: return .gif; case .boot: return .boot; case .home: return .home }
+        }
+        set {
+            switch newValue {
+            case .picture: kind = .picture
+            case .gif: kind = .animation; target = .gif
+            case .boot: kind = .animation; target = .boot
+            case .home: kind = .animation; target = .home
+            }
+        }
+    }
+
+    /// Closes the image being edited and returns to the start screen.
+    func clearMedia() {
+        undoStack = []
+        selection = []
+        media = nil
+        preview = []
+        keptIndices = []
+    }
 
     // MARK: loading
 
@@ -63,7 +123,7 @@ final class AppModel: ObservableObject {
     }
 
     func load(_ urls: [URL], device: LCDDevice?) {
-        status = "Đang đọc file…"
+        status = L("Đang đọc file…")
         let delay = stillDelay
         Task.detached(priority: .userInitiated) {
             let result = Result { try MediaLoader.load(urls, stillDelay: delay) }
@@ -75,12 +135,13 @@ final class AppModel: ObservableObject {
                     self.media = m
                     self.kind = m.isAnimated ? .animation : .picture
                     self.fps = m.suggestedFPS
-                    self.log("Đã mở \(m.name): \(m.frames.count) khung")
+                    self.log(L("Đã mở \(m.name): \(m.frames.count) khung"))
                     self.status = m.name
                     self.rerender(device: device)
                 case .failure(let e):
-                    self.log("Lỗi: \(e.localizedDescription)")
+                    self.log(L("Lỗi: \(e.localizedDescription)"))
                     self.status = e.localizedDescription
+                    self.notify(e.localizedDescription, error: true)
                 }
             }
         }
@@ -101,12 +162,13 @@ final class AppModel: ObservableObject {
                         frames.insert(contentsOf: f, at: at)
                     }
                     self.selection = Set(f.map(\.id))
-                    if var m = self.media, !m.name.hasSuffix("(đã sửa)") { m.name += " (đã sửa)"; self.media = m }
+                    if var m = self.media, !m.name.hasSuffix(L("(đã sửa)")) { m.name += L(" (đã sửa)"); self.media = m }
                     self.kind = .animation
                     self.fps = self.media?.suggestedFPS ?? self.fps
-                    self.log("Đã thêm \(f.count) khung")
+                    self.log(L("Đã thêm \(f.count) khung"))
                 case .failure(let e):
                     self.status = e.localizedDescription
+                    self.notify(e.localizedDescription, error: true)
                 }
             }
         }
@@ -116,8 +178,8 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image, .gif, .png, .jpeg, .webP, .movie, .mpeg4Movie, .quickTimeMovie]
         panel.allowsMultipleSelection = true
-        panel.message = append ? "Chọn file để thêm vào cuối / sau khung đang chọn"
-                               : "Chọn 1 file, hoặc nhiều file để ghép thành ảnh động"
+        panel.message = append ? L("Chọn file để thêm vào cuối / sau khung đang chọn")
+                               : L("Chọn 1 file, hoặc nhiều file để ghép thành ảnh động")
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         let urls = panel.urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         if append { self.append(urls, device: device) } else { load(urls, device: device) }
@@ -165,7 +227,7 @@ final class AppModel: ObservableObject {
         undoStack.append(m.frames)
         if undoStack.count > 50 { undoStack.removeFirst() }
         change(&m.frames)
-        if m.frames.isEmpty { m.frames = undoStack.removeLast(); status = "Không thể xoá hết khung"; return }
+        if m.frames.isEmpty { m.frames = undoStack.removeLast(); notify(L("Không thể xoá hết khung"), error: true); return }
         media = m
         selection = selection.intersection(m.frames.map(\.id))
         rerender(device: device)
@@ -264,12 +326,12 @@ final class AppModel: ObservableObject {
 
     func cancel() { cancelFlag?.cancel() }
 
-    /// Runs a blocking device job on the device's I/O queue; every job is recorded in the history.
-    /// `onSuccess` runs on the main actor and may return a library item id to attach to the history entry.
-    func run(_ title: String, on dev: LCDDevice?, history action: String? = nil, isUpload: Bool = false,
-             onSuccess: (@MainActor () -> UUID?)? = nil,
+    /// Runs a blocking device job on the device's I/O queue. `toast`: show the result message on success
+    /// (errors and uploads always show one). `onSuccess` runs on the main actor.
+    func run(_ title: String, on dev: LCDDevice?, toast: Bool = false, isUpload: Bool = false,
+             onSuccess: (@MainActor () -> Void)? = nil,
              _ job: @escaping @Sendable (LCDDevice, @escaping @Sendable (Double?, String?) -> Void) throws -> String) {
-        guard let dev else { status = "Chưa thấy bàn phím"; return }
+        guard let dev else { status = L("Chưa thấy bàn phím"); notify(L("Chưa thấy bàn phím. Cắm cáp USB (chế độ dây)."), error: true); return }
         guard !busy else { return }
         busy = true
         uploading = isUpload
@@ -288,7 +350,6 @@ final class AppModel: ObservableObject {
                 if let s { self?.status = s }
             }
         }
-        let deviceName = dev.name
         dev.io.async {
             let result: Result<String, Error> = Result { try job(dev, report) }
             Task { @MainActor in
@@ -300,14 +361,12 @@ final class AppModel: ObservableObject {
                 case .success(let msg):
                     self.status = msg
                     self.log(msg)
-                    if isUpload || action != nil { self.notify(msg) }
-                    let item = onSuccess?()
-                    if let action { Store.shared.log(action, msg, item: item, success: true, device: deviceName) }
+                    if isUpload || toast { self.notify(msg) }
+                    onSuccess?()
                 case .failure(let e):
-                    self.status = "Lỗi: \(e.localizedDescription)"
+                    self.status = L("Lỗi: \(e.localizedDescription)")
                     self.log(self.status)
                     self.notify(e.localizedDescription, error: true)
-                    if let action { Store.shared.log(action, self.status, success: false, device: deviceName) }
                 }
             }
         }
@@ -324,22 +383,22 @@ final class AppModel: ObservableObject {
     }
 
     func upload(device: LCDDevice?) {
-        guard !preview.isEmpty else { status = "Chưa có ảnh"; return }
+        guard !preview.isEmpty else { status = L("Chưa có ảnh"); return }
         let images = preview.map(\.image)
-        let name = media?.name ?? "Không tên"
+        let name = media?.name ?? L("Không tên")
         let kindStr = kind == .picture ? "picture" : "animation"
         let targetRaw = target.rawValue
         let fps = self.fps
         sendFrames(preview.map(\.rgb565), kind: kind, target: target, fps: fps, device: device) {
-            Store.shared.addItem(frames: kindStr == "picture" ? [images[0]] : images, name: name,
-                                 kind: kindStr, target: targetRaw, fps: fps, uploaded: true)?.id
+            _ = Store.shared.addItem(frames: kindStr == "picture" ? [images[0]] : images, name: name,
+                                     kind: kindStr, target: targetRaw, fps: fps, uploaded: true)
         }
     }
 
     /// Re-sends a library item exactly as it was stored.
-    func resend(_ item: LibraryItem, device: LCDDevice?, historyPrefix: String? = nil) {
+    func resend(_ item: LibraryItem, device: LCDDevice?) {
         let imgs = Store.shared.frames(for: item)
-        guard !imgs.isEmpty else { status = "Không đọc được ảnh trong thư viện"; return }
+        guard !imgs.isEmpty else { notify(L("Không đọc được ảnh trong thư viện"), error: true); return }
         let opts = RenderOptions(width: item.width, height: item.height, fit: .stretch, rotation: 0)
         let data = imgs.map { Renderer.render($0, opts).rgb565 }
         let k: UploadKind = item.isAnimation ? .animation : .picture
@@ -347,51 +406,38 @@ final class AppModel: ObservableObject {
         if let d = device {
             let expected = (k == .animation && t == .home) ? (w: 96, h: 64) : d.size
             if expected.w != item.width || expected.h != item.height {
-                status = "Ảnh \(item.width)x\(item.height) không khớp màn \(expected.w)x\(expected.h)"; return
+                notify(L("Ảnh \(item.width)×\(item.height) không khớp màn \(expected.w)×\(expected.h)"), error: true); return
             }
         }
-        sendFrames(data, kind: k, target: t, fps: item.fps, device: device, replace: true, historyPrefix: historyPrefix) {
+        sendFrames(data, kind: k, target: t, fps: item.fps, device: device, replace: true) {
             Store.shared.markUploaded(item.id)
-            return item.id
         }
     }
 
     private func sendFrames(_ frames: [[UInt8]], kind: UploadKind, target: AnimationTarget, fps: Int,
-                            device: LCDDevice?, replace: Bool? = nil, historyPrefix: String? = nil, onSuccess: @escaping @MainActor () -> UUID?) {
-        func label(_ a: String) -> String { historyPrefix.map { "\($0): \(a)" } ?? a }
+                            device: LCDDevice?, replace: Bool? = nil, onSuccess: @escaping @MainActor () -> Void) {
         let size = frames.isEmpty ? (0, 0) : (kind == .animation && target == .home ? (96, 64) : (device?.size ?? (96, 160)))
         if kind == .picture {
             let replace = replace ?? replacePicture
-            run("Đang gửi ảnh \(size.0)x\(size.1)", on: device, history: label("Gửi ảnh tĩnh"), isUpload: true, onSuccess: onSuccess) { dev, _ in
+            run(L("Đang gửi ảnh \(size.0)x\(size.1)"), on: device, isUpload: true, onSuccess: onSuccess) { dev, _ in
                 if replace { try dev.clearPicture(times: 1) }
                 try dev.uploadPicture(frames[0])
                 // No trailing picture-view command: 0x0D is PK_TOGGLE_PIC, which skips to the next stored
                 // slot. The upload itself (PK_ADD_PIC) already shows the new picture.
-                return "Đã gửi ảnh lên bàn phím"
+                return L("Đã gửi ảnh lên bàn phím")
             }
         } else {
             if target == .home, let d = device, d.pid != LCD.al80PID {
-                status = "Góc màn Home chỉ có trên AL80"; return
+                notify(L("Góc màn Home chỉ có trên AL80"), error: true); return
             }
-            run("Đang gửi \(frames.count) khung \(size.0)x\(size.1) @ \(fps) fps", on: device,
-                history: label("Gửi ảnh động (\(target.title))"), isUpload: true, onSuccess: onSuccess) { dev, report in
+            run(L("Đang gửi \(frames.count) khung \(size.0)x\(size.1) @ \(fps) fps"), on: device,
+                isUpload: true, onSuccess: onSuccess) { dev, report in
                 try dev.uploadAnimation(frames, target: target, fps: fps) { i, n in
-                    report(Double(i) / Double(n), "Khung \(min(i + 1, n))/\(n)")
+                    report(Double(i) / Double(n), L("Khung \(min(i + 1, n))/\(n)"))
                 }
                 if target == .gif { try dev.switchPage(.gif) }
-                return "Đã gửi ảnh động (\(target.title))"
+                return L("Đã gửi ảnh động (\(target.title))")
             }
-        }
-    }
-
-    /// Saves the current preview to the library without sending it.
-    func saveToLibrary() {
-        guard !preview.isEmpty else { return }
-        let imgs = kind == .picture ? [preview[0].image] : preview.map(\.image)
-        if let it = Store.shared.addItem(frames: imgs, name: media?.name ?? "Không tên",
-                                         kind: kind == .picture ? "picture" : "animation",
-                                         target: target.rawValue, fps: fps, uploaded: false) {
-            status = "Đã lưu \"\(it.name)\" vào thư viện"
         }
     }
 
@@ -407,7 +453,7 @@ final class AppModel: ObservableObject {
         fps = item.fps
         fit = .stretch
         rotation = 0
-        status = "Đang sửa \"\(item.name)\""
+        status = L("Đang sửa \"\(item.name)\"")
         rerender(device: device)
     }
 
@@ -426,7 +472,7 @@ final class AppModel: ObservableObject {
         fps = p.fps
         replacePicture = p.replacePicture
         stillDelay = p.stillDelay
-        status = "Đã áp dụng profile \"\(p.name)\""
+        status = L("Đã áp dụng profile \"\(p.name)\"")
         rerender(device: device)
     }
 
@@ -440,15 +486,16 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Upload duration measured on an AL80 with ack-gated blocks (~2.5 ms per 56-byte packet),
-    /// plus the mandatory vendor pacing (30 ms per 1 KB bank, 3 s every 16 animation frames).
+    /// Upload duration on an AL80: pictures are ack-gated (~2.5 ms per 56-byte packet); animation
+    /// banks go back-to-back (~1 ms per packet) with the vendor pacing (30 ms per 1 KB bank,
+    /// 3 s every 16 frames).
     func estimatedSeconds(device: LCDDevice?) -> Double {
         guard let first = preview.first else { return 0 }
         let packets = Double(first.rgb565.count) / Double(LCD.chunk)
         if kind == .picture { return packets * 0.0025 + 0.4 }
         let n = Double(preview.count)
         let banks = (Double(first.rgb565.count) / 1024).rounded(.up)
-        return n * (packets * 0.0025 + banks * 0.03 + 0.08) + (n / 16).rounded(.up) * 3.0
+        return n * (packets * 0.001 + banks * 0.03 + 0.08) + (n / 16).rounded(.up) * 3.0
     }
 
     /// Remaining time during an upload, extrapolated from progress so far.
@@ -467,14 +514,14 @@ final class AppModel: ObservableObject {
         }
         guard let img = NSImage(pasteboard: pb),
               let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            notify("Clipboard không có ảnh", error: true)
+            notify(L("Clipboard không có ảnh"), error: true)
             return
         }
         undoStack = []
         selection = []
-        media = Media(name: "Ảnh dán", frames: [Frame(cg, delay: 0.1)])
+        media = Media(name: L("Ảnh dán"), frames: [Frame(cg, delay: 0.1)])
         kind = .picture
-        status = "Đã dán ảnh từ clipboard"
+        status = L("Đã dán ảnh từ clipboard")
         rerender(device: device)
     }
 }
@@ -487,16 +534,20 @@ struct Toast: Equatable {
 
 func formatDuration(_ s: Double) -> String {
     let t = Int(s.rounded())
-    if t < 60 { return "\(max(1, t)) giây" }
-    return t % 60 == 0 ? "\(t / 60) phút" : "\(t / 60) phút \(t % 60) giây"
+    if t < 60 { return L("\(max(1, t)) giây") }
+    return t % 60 == 0 ? L("\(t / 60) phút") : L("\(t / 60) phút \(t % 60) giây")
 }
 
 extension LCDDevice.Page {
-    var title: String { [.home: "trang Home", .picture: "trang ảnh", .gif: "trang GIF"][self]! }
+    var title: String { [.home: L("trang Home"), .picture: L("trang ảnh"), .gif: L("trang GIF")][self]! }
 }
 
 extension AppModel {
+    func syncTime(device: LCDDevice?) {
+        run(L("Đồng bộ giờ"), on: device, toast: true) { d, _ in try d.syncTime(); return L("Đã đồng bộ giờ") }
+    }
+
     func switchPage(_ p: LCDDevice.Page, device: LCDDevice?) {
-        run("Chuyển \(p.title)", on: device, history: "Chuyển \(p.title)") { d, _ in try d.switchPage(p); return "Đã chuyển \(p.title)" }
+        run(L("Chuyển \(p.title)"), on: device, toast: true) { d, _ in try d.switchPage(p); return L("Đã chuyển \(p.title)") }
     }
 }

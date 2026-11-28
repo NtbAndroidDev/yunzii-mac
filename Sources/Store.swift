@@ -21,18 +21,8 @@ struct LibraryItem: Codable, Identifiable, Equatable {
     /// Frame used as the still thumbnail (middle frame for animations, so scrolling text is visible).
     var posterIndex: Int { isAnimation && frameCount > 2 ? frameCount / 2 : 0 }
     var targetTitle: String {
-        isAnimation ? (AnimationTarget(rawValue: target)?.title ?? "Ảnh động") : "Ảnh tĩnh"
+        isAnimation ? (AnimationTarget(rawValue: target)?.title ?? L("Ảnh động")) : L("Ảnh tĩnh")
     }
-}
-
-struct HistoryEntry: Codable, Identifiable {
-    var id = UUID()
-    var date = Date()
-    var action: String
-    var detail: String
-    var itemID: UUID?
-    var success: Bool
-    var device: String?
 }
 
 struct Profile: Codable, Identifiable, Equatable {
@@ -51,6 +41,7 @@ struct KeymapBackup: Codable {
     var date = Date()
     var device: String
     var layers: [[String: UInt16]]     // "row,col" -> keycode, one dictionary per layer
+    var knob: [[UInt16]]? = nil        // per layer: [counter-clockwise, clockwise] (absent in older backups)
 }
 
 /// Persistent storage in ~/Library/Application Support/AL80Screen.
@@ -59,7 +50,6 @@ final class Store: ObservableObject {
     static let shared = Store()
 
     @Published private(set) var items: [LibraryItem] = []
-    @Published private(set) var history: [HistoryEntry] = []
     @Published private(set) var profiles: [Profile] = []
     @Published private(set) var schedules: [ScheduleRule] = []
 
@@ -78,7 +68,8 @@ final class Store: ObservableObject {
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("items"), withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("keymap-backups"), withIntermediateDirectories: true)
         items = read("items.json") ?? []
-        history = read("history.json") ?? []
+        // The old operation history is no longer kept; remove the file left by earlier versions.
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("history.json"))
         profiles = read("profiles.json") ?? []
         schedules = read("schedules.json") ?? []
     }
@@ -117,9 +108,9 @@ final class Store: ObservableObject {
             for (i, f) in frames.enumerated() {
                 let url = dir.appendingPathComponent(String(format: "%04d.png", i))
                 guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-                else { throw LCDError(message: "Không ghi được file") }
+                else { throw LCDError(message: L("Không ghi được file")) }
                 CGImageDestinationAddImage(dest, f, nil)
-                if !CGImageDestinationFinalize(dest) { throw LCDError(message: "Không ghi được file") }
+                if !CGImageDestinationFinalize(dest) { throw LCDError(message: L("Không ghi được file")) }
             }
         } catch {
             try? FileManager.default.removeItem(at: dir)
@@ -190,27 +181,14 @@ final class Store: ObservableObject {
     func exportGIF(_ item: LibraryItem, to url: URL) throws {
         let imgs = frames(for: item)
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, imgs.count, nil) else {
-            throw LCDError(message: "Không tạo được GIF")
+            throw LCDError(message: L("Không tạo được GIF"))
         }
         CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
         let delay = 1.0 / Double(max(1, item.fps))
         for img in imgs {
             CGImageDestinationAddImage(dest, img, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]] as CFDictionary)
         }
-        if !CGImageDestinationFinalize(dest) { throw LCDError(message: "Không ghi được GIF") }
-    }
-
-    // MARK: history
-
-    func log(_ action: String, _ detail: String, item: UUID? = nil, success: Bool, device: String?) {
-        history.insert(HistoryEntry(action: action, detail: detail, itemID: item, success: success, device: device), at: 0)
-        if history.count > 2000 { history.removeLast(history.count - 2000) }
-        write(history, "history.json")
-    }
-
-    func clearHistory() {
-        history = []
-        write(history, "history.json")
+        if !CGImageDestinationFinalize(dest) { throw LCDError(message: L("Không ghi được GIF")) }
     }
 
     // MARK: profiles
@@ -276,7 +254,7 @@ final class Store: ObservableObject {
 /// Dates in Vietnamese, e.g. "28 thg 11, 14:35".
 func viDate(_ d: Date, seconds: Bool = false) -> String {
     let f = DateFormatter()
-    f.locale = Locale(identifier: "vi_VN")
+    f.locale = Lang.locale
     f.setLocalizedDateFormatFromTemplate(seconds ? "dMMMyyyy HH:mm:ss" : "dMMM HH:mm")
     return f.string(from: d)
 }

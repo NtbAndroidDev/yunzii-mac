@@ -50,7 +50,7 @@ enum ScheduleLogic {
         return nil
     }
 
-    static let weekdayShort = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+    static let weekdayShort = [L("T2"), L("T3"), L("T4"), L("T5"), L("T6"), L("T7"), L("CN")]
 }
 
 enum LoginItem {
@@ -108,8 +108,8 @@ final class Scheduler: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self else { return }
             if Prefs.autoSync, let d = self.watcher.device, !self.model.busy {
-                self.model.run("Tự đồng bộ giờ", on: d, history: "Tự đồng bộ giờ") { dev, _ in
-                    try dev.syncTime(); return "Đã tự đồng bộ giờ khi cắm bàn phím"
+                self.model.run(L("Tự đồng bộ giờ"), on: d, toast: true) { dev, _ in
+                    try dev.syncTime(); return L("Đã tự đồng bộ giờ khi cắm bàn phím")
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.tick() }
@@ -122,24 +122,23 @@ final class Scheduler: ObservableObject {
         for r in store.schedules where ScheduleLogic.isDue(r, now: now) {
             store.updateSchedule(r.id) { $0.lastRun = now }
             if writesToday >= Prefs.maxWrites {
-                store.log("Lịch đổi ảnh", "Bỏ qua lúc \(r.timeText): đã đạt giới hạn \(Prefs.maxWrites) lần ghi/ngày",
-                          success: false, device: dev.name)
+                model.log(L("Lịch đổi ảnh: bỏ qua lúc \(r.timeText), đã đạt giới hạn \(Prefs.maxWrites) lần ghi/ngày"))
                 continue
             }
             guard let item = pick(r) else {
-                store.log("Lịch đổi ảnh", "Bỏ qua lúc \(r.timeText): không tìm thấy ảnh", success: false, device: dev.name)
+                model.log(L("Lịch đổi ảnh: bỏ qua lúc \(r.timeText), không tìm thấy ảnh"))
                 continue
             }
             countWrite()
-            model.resend(item, device: dev, historyPrefix: "Lịch")
+            model.resend(item, device: dev)
             return      // one upload at a time; the next tick handles any other due rule
         }
     }
 
     /// Runs a rule immediately (the "Chạy thử" button); does not count against the daily budget.
     func runNow(_ r: ScheduleRule) {
-        guard let item = pick(r) else { model.notify("Không tìm thấy ảnh cho lịch này", error: true); return }
-        model.resend(item, device: watcher.device, historyPrefix: "Lịch (thử)")
+        guard let item = pick(r) else { model.notify(L("Không tìm thấy ảnh cho lịch này"), error: true); return }
+        model.resend(item, device: watcher.device)
     }
 
     private func pick(_ r: ScheduleRule) -> LibraryItem? {
@@ -148,7 +147,7 @@ final class Scheduler: ObservableObject {
         let favs = store.items.filter(\.favorite)
         guard !favs.isEmpty else { return nil }
         // Avoid repeating whatever was sent last, when there is a choice.
-        let lastSent = store.history.first { $0.action.contains("Gửi") && $0.success }?.itemID
+        let lastSent = store.items.filter { $0.lastUploaded != nil }.max { $0.lastUploaded! < $1.lastUploaded! }?.id
         let pool = favs.count > 1 ? favs.filter { $0.id != lastSent } : favs
         return pool.randomElement()
     }
