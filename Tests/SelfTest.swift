@@ -73,6 +73,7 @@ struct SelfTest {
             keycodeTests()
             layoutTests()
             deviceInfoTests()
+            scheduleTests()
             modelTests()
             storeTests()
         }
@@ -252,6 +253,52 @@ struct SelfTest {
         var info = LCDDevice.Info()
         info.firmware = 0x0119
         T.eq(info.firmwareText, "1.19", "bcdDevice formatting")
+    }
+
+    // MARK: schedule
+
+    @MainActor static func scheduleTests() {
+        T.begin("Lịch tự động")
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh")!
+        func d(_ s: String) -> Date {   // "yyyy-MM-dd HH:mm"
+            let f = DateFormatter(); f.calendar = cal; f.timeZone = cal.timeZone; f.dateFormat = "yyyy-MM-dd HH:mm"
+            return f.date(from: s)!
+        }
+        // 2026-11-30 is a Monday
+        T.eq(ScheduleLogic.isoWeekday(d("2026-11-30 10:00"), cal), 1, "Monday = 1")
+        T.eq(ScheduleLogic.isoWeekday(d("2026-12-06 10:00"), cal), 7, "Sunday = 7")
+
+        var r = ScheduleRule(hour: 8, minute: 0, weekdays: [1, 2, 3, 4, 5])
+        T.check(!ScheduleLogic.isDue(r, now: d("2026-11-30 07:59"), cal), "not due before time")
+        T.check(ScheduleLogic.isDue(r, now: d("2026-11-30 08:00"), cal), "due at time")
+        T.check(ScheduleLogic.isDue(r, now: d("2026-11-30 19:00"), cal), "still due within 12h catch-up")
+        T.check(!ScheduleLogic.isDue(r, now: d("2026-11-30 20:30"), cal), "missed after catch-up window")
+        r.lastRun = d("2026-11-30 08:01")
+        T.check(!ScheduleLogic.isDue(r, now: d("2026-11-30 09:00"), cal), "not due again after running")
+        T.check(ScheduleLogic.isDue(r, now: d("2026-12-01 08:05"), cal), "due again next day")
+        r.lastRun = nil
+        T.check(!ScheduleLogic.isDue(r, now: d("2026-12-05 09:00"), cal), "Saturday excluded")
+        var late = ScheduleRule(hour: 23, minute: 30, weekdays: Set(1...7))
+        T.check(ScheduleLogic.isDue(late, now: d("2026-12-01 01:00"), cal), "late-night rule caught up after midnight")
+        late.enabled = false
+        T.check(!ScheduleLogic.isDue(late, now: d("2026-12-01 23:40"), cal), "disabled never due")
+
+        T.eq(ScheduleLogic.nextRun(r, after: d("2026-11-30 07:00"), cal), d("2026-11-30 08:00"), "next run later today")
+        T.eq(ScheduleLogic.nextRun(r, after: d("2026-12-04 09:00"), cal), d("2026-12-07 08:00"), "Friday after time → Monday")
+        var none = r; none.weekdays = []
+        T.eq(ScheduleLogic.nextRun(none, after: d("2026-11-30 07:00"), cal), nil, "no weekdays → no next run")
+
+        let s = Store.shared
+        let before = s.schedules.count
+        s.addSchedule(ScheduleRule(itemID: nil, hour: 9))
+        T.eq(s.schedules.count, before + 1, "schedule saved")
+        s.updateSchedule(s.schedules.last!.id) { $0.minute = 15 }
+        T.eq(s.schedules.last?.timeText, "09:15", "schedule updated")
+        let json = (try? String(contentsOf: s.root.appendingPathComponent("schedules.json"), encoding: .utf8)) ?? ""
+        T.check(json.contains("\"minute\" : 15"), "schedules.json persisted")
+        s.deleteSchedule(s.schedules.last!.id)
+        T.eq(s.schedules.count, before, "schedule deleted")
     }
 
     // MARK: layout

@@ -4,19 +4,73 @@ import UniformTypeIdentifiers
 
 @main
 struct AL80ScreenApp: App {
-    @StateObject private var watcher = HIDWatcher()
-    @StateObject private var model = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var watcher: HIDWatcher
+    @StateObject private var model: AppModel
+    @StateObject private var scheduler: Scheduler
+
+    init() {
+        let w = HIDWatcher(), m = AppModel()
+        _watcher = StateObject(wrappedValue: w)
+        _model = StateObject(wrappedValue: m)
+        _scheduler = StateObject(wrappedValue: Scheduler(model: m, watcher: w))
+    }
 
     var body: some Scene {
-        WindowGroup("AL80 Screen") {
+        // Single main window; closing it keeps the app (and its schedule) running in the menu bar.
+        Window("AL80 Screen", id: "main") {
             ContentView()
                 .environmentObject(watcher)
                 .environmentObject(model)
                 .environmentObject(Store.shared)
-                .frame(minWidth: 900, minHeight: 760)
+                .environmentObject(scheduler)
+                .frame(minWidth: 960, minHeight: 760)
         }
         .windowResizability(.contentMinSize)
         .commands { AppCommands(model: model, watcher: watcher) }
+
+        MenuBarExtra {
+            MenuBarContent()
+                .environmentObject(watcher)
+                .environmentObject(model)
+                .environmentObject(Store.shared)
+                .environmentObject(scheduler)
+        } label: {
+            MenuBarLabel(connected: watcher.device != nil)
+        }
+    }
+}
+
+extension Notification.Name { static let showMainWindow = Notification.Name("AL80ShowMainWindow") }
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Clicking the Dock icon with no window open brings the main window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { NotificationCenter.default.post(name: .showMainWindow, object: nil) }
+        return true
+    }
+}
+
+/// Menu bar icon. It always exists, so it also owns "open the main window" (launch, Dock click).
+struct MenuBarLabel: View {
+    let connected: Bool
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: connected ? "keyboard.fill" : "keyboard")
+            .onAppear {
+                // Window scenes may restore as closed; make sure a fresh launch shows the window.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    if !NSApp.windows.contains(where: { $0.isVisible && $0.title == "AL80 Screen" }) {
+                        openWindow(id: "main")
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .showMainWindow)) { _ in
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
     }
 }
 
@@ -63,9 +117,9 @@ struct AppCommands: Commands {
 }
 
 enum AppTab: CaseIterable {
-    case send, library, history, lighting, keymap, device
-    var title: String { ["Gửi ảnh", "Thư viện", "Lịch sử", "Đèn RGB", "Keymap", "Thiết bị"][AppTab.allCases.firstIndex(of: self)!] }
-    var icon: String { ["photo", "square.grid.2x2", "clock.arrow.circlepath", "lightbulb", "keyboard", "info.circle"][AppTab.allCases.firstIndex(of: self)!] }
+    case send, library, history, lighting, keymap, device, schedule
+    var title: String { ["Gửi ảnh", "Thư viện", "Lịch sử", "Đèn RGB", "Keymap", "Thiết bị", "Lịch tự động"][AppTab.allCases.firstIndex(of: self)!] }
+    var icon: String { ["photo", "square.grid.2x2", "clock.arrow.circlepath", "lightbulb", "keyboard", "info.circle", "calendar.badge.clock"][AppTab.allCases.firstIndex(of: self)!] }
 }
 
 
@@ -96,6 +150,7 @@ struct ContentView: View {
                 LightingView().tabItem { Label(AppTab.lighting.title, systemImage: AppTab.lighting.icon) }.tag(3)
                 KeymapView().tabItem { Label(AppTab.keymap.title, systemImage: AppTab.keymap.icon) }.tag(4)
                 DeviceInfoView().tabItem { Label(AppTab.device.title, systemImage: AppTab.device.icon) }.tag(5)
+                ScheduleView().tabItem { Label(AppTab.schedule.title, systemImage: AppTab.schedule.icon) }.tag(6)
             }
             .padding(.top, 6)
             Divider()

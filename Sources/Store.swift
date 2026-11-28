@@ -61,6 +61,7 @@ final class Store: ObservableObject {
     @Published private(set) var items: [LibraryItem] = []
     @Published private(set) var history: [HistoryEntry] = []
     @Published private(set) var profiles: [Profile] = []
+    @Published private(set) var schedules: [ScheduleRule] = []
 
     let root: URL
     private var cache: [UUID: [CGImage]] = [:]
@@ -79,6 +80,7 @@ final class Store: ObservableObject {
         items = read("items.json") ?? []
         history = read("history.json") ?? []
         profiles = read("profiles.json") ?? []
+        schedules = read("schedules.json") ?? []
     }
 
     // MARK: JSON helpers
@@ -167,6 +169,10 @@ final class Store: ObservableObject {
 
     func delete(_ id: UUID) {
         items.removeAll { $0.id == id }
+        if schedules.contains(where: { $0.itemID == id }) {
+            for i in schedules.indices where schedules[i].itemID == id { schedules[i].enabled = false }
+            write(schedules, "schedules.json")
+        }
         cache[id] = nil
         try? FileManager.default.removeItem(at: itemDir(id))
         write(items, "items.json")
@@ -221,6 +227,21 @@ final class Store: ObservableObject {
     func deleteProfile(_ id: UUID) {
         profiles.removeAll { $0.id == id }
         write(profiles, "profiles.json")
+    }
+
+    // MARK: schedules
+
+    func addSchedule(_ r: ScheduleRule) { schedules.append(r); write(schedules, "schedules.json") }
+
+    func updateSchedule(_ id: UUID, _ change: (inout ScheduleRule) -> Void) {
+        guard let i = schedules.firstIndex(where: { $0.id == id }) else { return }
+        change(&schedules[i])
+        write(schedules, "schedules.json")
+    }
+
+    func deleteSchedule(_ id: UUID) {
+        schedules.removeAll { $0.id == id }
+        write(schedules, "schedules.json")
     }
 
     // MARK: keymap backups

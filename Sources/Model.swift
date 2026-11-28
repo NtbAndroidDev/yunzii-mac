@@ -337,7 +337,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Re-sends a library item exactly as it was stored.
-    func resend(_ item: LibraryItem, device: LCDDevice?) {
+    func resend(_ item: LibraryItem, device: LCDDevice?, historyPrefix: String? = nil) {
         let imgs = Store.shared.frames(for: item)
         guard !imgs.isEmpty else { status = "Không đọc được ảnh trong thư viện"; return }
         let opts = RenderOptions(width: item.width, height: item.height, fit: .stretch, rotation: 0)
@@ -350,18 +350,19 @@ final class AppModel: ObservableObject {
                 status = "Ảnh \(item.width)x\(item.height) không khớp màn \(expected.w)x\(expected.h)"; return
             }
         }
-        sendFrames(data, kind: k, target: t, fps: item.fps, device: device, replace: true) {
+        sendFrames(data, kind: k, target: t, fps: item.fps, device: device, replace: true, historyPrefix: historyPrefix) {
             Store.shared.markUploaded(item.id)
             return item.id
         }
     }
 
     private func sendFrames(_ frames: [[UInt8]], kind: UploadKind, target: AnimationTarget, fps: Int,
-                            device: LCDDevice?, replace: Bool? = nil, onSuccess: @escaping @MainActor () -> UUID?) {
+                            device: LCDDevice?, replace: Bool? = nil, historyPrefix: String? = nil, onSuccess: @escaping @MainActor () -> UUID?) {
+        func label(_ a: String) -> String { historyPrefix.map { "\($0): \(a)" } ?? a }
         let size = frames.isEmpty ? (0, 0) : (kind == .animation && target == .home ? (96, 64) : (device?.size ?? (96, 160)))
         if kind == .picture {
             let replace = replace ?? replacePicture
-            run("Đang gửi ảnh \(size.0)x\(size.1)", on: device, history: "Gửi ảnh tĩnh", isUpload: true, onSuccess: onSuccess) { dev, _ in
+            run("Đang gửi ảnh \(size.0)x\(size.1)", on: device, history: label("Gửi ảnh tĩnh"), isUpload: true, onSuccess: onSuccess) { dev, _ in
                 if replace { try dev.clearPicture(times: 1) }
                 try dev.uploadPicture(frames[0])
                 try dev.switchPage(.picture)
@@ -372,7 +373,7 @@ final class AppModel: ObservableObject {
                 status = "Góc màn Home chỉ có trên AL80"; return
             }
             run("Đang gửi \(frames.count) khung \(size.0)x\(size.1) @ \(fps) fps", on: device,
-                history: "Gửi ảnh động (\(target.title))", isUpload: true, onSuccess: onSuccess) { dev, report in
+                history: label("Gửi ảnh động (\(target.title))"), isUpload: true, onSuccess: onSuccess) { dev, report in
                 try dev.uploadAnimation(frames, target: target, fps: fps) { i, n in
                     report(Double(i) / Double(n), "Khung \(min(i + 1, n))/\(n)")
                 }

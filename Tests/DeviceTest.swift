@@ -47,6 +47,11 @@ struct DeviceTest {
         print("• Thiết bị: \(dev.name) pid=0x\(String(dev.pid, radix: 16)) màn \(dev.size.w)x\(dev.size.h)")
         let model = AppModel()
         let store = Store.shared
+        let scheduler = Scheduler(model: model, watcher: watcher)   // sees the keyboard "plug in" → auto time sync
+
+        print("• Tự đồng bộ giờ khi cắm")
+        R.check(R.pump(10) { store.history.first?.action == "Tự đồng bộ giờ" && !model.busy },
+                "tự đồng bộ giờ khi phát hiện bàn phím")
 
         // 1. Simple commands through the app's job runner (history is recorded).
         print("• Lệnh cơ bản")
@@ -78,6 +83,23 @@ struct DeviceTest {
                 model.resend(item, device: dev)
                 R.check(R.pump(60) { !model.busy } && model.status == "Đã gửi ảnh lên bàn phím", "gửi lại: \(model.status)")
                 R.check(store.item(item.id)?.uploads == 2, "bộ đếm số lần gửi = 2")
+
+                print("• Lịch tự động")
+                let cal = Calendar.current
+                let past = Date().addingTimeInterval(-60)
+                let rule = ScheduleRule(itemID: item.id, hour: cal.component(.hour, from: past),
+                                        minute: cal.component(.minute, from: past), weekdays: Set(1...7))
+                store.addSchedule(rule)
+                R.check(ScheduleLogic.isDue(rule, now: Date()), "lịch đến hạn")
+                scheduler.tick()
+                R.check(model.busy, "lịch bắt đầu gửi")
+                R.check(R.pump(60) { !model.busy } && store.history.first?.action == "Lịch: Gửi ảnh tĩnh" && store.history.first?.success == true,
+                        "lịch gửi xong, lịch sử: \(store.history.first?.action ?? "-")")
+                R.check(store.schedules.first { $0.id == rule.id }?.lastRun != nil, "ghi nhận lần chạy")
+                let n = store.history.count
+                scheduler.tick()
+                R.check(!model.busy && store.history.count == n, "không gửi lại lần hai trong cùng ngày")
+                store.deleteSchedule(rule.id)
                 store.delete(item.id)   // don't leave test copies in the real library
             }
         }
