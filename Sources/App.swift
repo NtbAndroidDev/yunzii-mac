@@ -18,7 +18,7 @@ struct AL80ScreenApp: App {
 
     var body: some Scene {
         // Single main window; closing it keeps the app (and its schedule) running in the menu bar.
-        Window("AL80 Screen", id: "main") {
+        Window("Yunzii for Mac", id: "main") {
             ContentView()
                 .environmentObject(watcher)
                 .environmentObject(model)
@@ -61,7 +61,7 @@ struct MenuBarLabel: View {
             .onAppear {
                 // Window scenes may restore as closed; make sure a fresh launch shows the window.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    if !NSApp.windows.contains(where: { $0.isVisible && $0.title == "AL80 Screen" }) {
+                    if !NSApp.windows.contains(where: { $0.isVisible && $0.title == "Yunzii for Mac" }) {
                         openWindow(id: "main")
                         NSApp.activate(ignoringOtherApps: true)
                     }

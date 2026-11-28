@@ -1,4 +1,4 @@
-// Logic self-tests for AL80 Screen. Build & run with ./test.sh (compiled with every source except App.swift).
+// Logic self-tests for Yunzii for Mac. Build & run with ./test.sh (compiled with every source except App.swift).
 // They never talk to the keyboard and use a temporary data folder, so the real library is untouched.
 
 import AppKit

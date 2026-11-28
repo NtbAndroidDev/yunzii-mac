@@ -49,7 +49,7 @@ struct ScheduleView: View {
                 catch { loginError = error.localizedDescription; loginOn = LoginItem.isEnabled }
             })) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Mở AL80 Screen khi đăng nhập macOS")
+                    Text("Mở Yunzii for Mac khi đăng nhập macOS")
                     Text("Lịch chỉ chạy khi app đang mở (đóng cửa sổ thì app vẫn chạy ở thanh menu).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -193,7 +193,7 @@ struct MenuBarContent: View {
         if model.busy { Text("⏳ \(model.status)") }
         if let (_, date) = scheduler.nextUp() { Text("Lịch tới: \(viDate(date))") }
         Divider()
-        Button("Mở AL80 Screen") { open(0) }
+        Button("Mở Yunzii for Mac") { open(0) }
         Button("Đồng bộ giờ") {
             model.run("Đồng bộ giờ", on: watcher.device, history: "Đồng bộ giờ") { d, _ in try d.syncTime(); return "Đã đồng bộ giờ" }
         }
@@ -224,7 +224,7 @@ struct MenuBarContent: View {
         Toggle("Mở khi đăng nhập", isOn: Binding(get: { LoginItem.isEnabled }, set: { try? LoginItem.set($0) }))
         Button("Lịch đổi ảnh… (\(store.schedules.filter(\.enabled).count) đang bật)") { open(6) }
         Divider()
-        Button("Thoát AL80 Screen") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button("Thoát Yunzii for Mac") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 
     private func open(_ tab: Int) {

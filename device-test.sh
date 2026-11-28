@@ -5,5 +5,5 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 swiftc -swift-version 5 -parse-as-library -o build/devicetest $(ls Sources/*.swift | grep -v /App.swift) Tests/DeviceTest.swift
-pkill -x AL80Screen || true
+pkill -x YunziiMac || true
 ./build/devicetest "$@"

@@ -1,30 +1,40 @@
 #!/bin/zsh
-# Build "AL80 Screen.app" (universal, ad-hoc signed) into ./build
+# Build "Yunzii for Mac.app" (universal, ad-hoc signed) into ./build
 set -euo pipefail
 cd "$(dirname "$0")"
-APP="build/AL80 Screen.app"
+APP="build/Yunzii for Mac.app"
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 for arch in arm64 x86_64; do
   swiftc -O -swift-version 5 -parse-as-library \
     -target $arch-apple-macos13.0 \
-    -o build/AL80Screen-$arch Sources/*.swift
+    -o build/YunziiMac-$arch Sources/*.swift
 done
-lipo -create build/AL80Screen-arm64 build/AL80Screen-x86_64 -output "$APP/Contents/MacOS/AL80Screen"
-rm build/AL80Screen-*
+lipo -create build/YunziiMac-arm64 build/YunziiMac-x86_64 -output "$APP/Contents/MacOS/YunziiMac"
+rm build/YunziiMac-*
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+swift tools/make-icon.swift build/AppIcon.iconset >/dev/null
+iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf build/AppIcon.iconset
+
+VERSION="1.0"
+BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
+YEAR=$(date +%Y)
+
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>AL80 Screen</string>
-  <key>CFBundleDisplayName</key><string>AL80 Screen</string>
+  <key>CFBundleName</key><string>Yunzii for Mac</string>
+  <key>CFBundleDisplayName</key><string>Yunzii for Mac</string>
   <key>CFBundleIdentifier</key><string>local.al80screen</string>
-  <key>CFBundleExecutable</key><string>AL80Screen</string>
+  <key>CFBundleExecutable</key><string>YunziiMac</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSHumanReadableCopyright</key><string>© $YEAR — Màn hình LCD, đèn RGB và keymap cho bàn phím Yunzii AL80</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
