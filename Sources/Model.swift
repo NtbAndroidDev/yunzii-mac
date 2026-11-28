@@ -365,7 +365,8 @@ final class AppModel: ObservableObject {
             run("Đang gửi ảnh \(size.0)x\(size.1)", on: device, history: label("Gửi ảnh tĩnh"), isUpload: true, onSuccess: onSuccess) { dev, _ in
                 if replace { try dev.clearPicture(times: 1) }
                 try dev.uploadPicture(frames[0])
-                try dev.switchPage(.picture)
+                // No trailing picture-view command: 0x0D is PK_TOGGLE_PIC, which skips to the next stored
+                // slot. The upload itself (PK_ADD_PIC) already shows the new picture.
                 return "Đã gửi ảnh lên bàn phím"
             }
         } else {
@@ -439,14 +440,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Upload duration measured on an AL80 with pipelined transfers: ~1 ms per 56-byte packet,
-    /// plus the firmware's own pauses (3 s every 16 animation frames, like the official tool).
+    /// Upload duration measured on an AL80 with ack-gated blocks (~2.5 ms per 56-byte packet),
+    /// plus the mandatory vendor pacing (30 ms per 1 KB bank, 3 s every 16 animation frames).
     func estimatedSeconds(device: LCDDevice?) -> Double {
         guard let first = preview.first else { return 0 }
         let packets = Double(first.rgb565.count) / Double(LCD.chunk)
-        if kind == .picture { return packets * 0.0012 + 0.5 }
+        if kind == .picture { return packets * 0.0025 + 0.4 }
         let n = Double(preview.count)
-        return n * (packets * 0.0012 + 0.18) + (n / 16).rounded(.up) * 3.0
+        let banks = (Double(first.rgb565.count) / 1024).rounded(.up)
+        return n * (packets * 0.0025 + banks * 0.03 + 0.08) + (n / 16).rounded(.up) * 3.0
     }
 
     /// Remaining time during an upload, extrapolated from progress so far.

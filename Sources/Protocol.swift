@@ -112,8 +112,10 @@ final class LCDDevice: @unchecked Sendable {
     // Pipelined transfers: acks for `collectOp` are recorded by offset instead of queued.
     private var collectOp: UInt8?
     private var acked = Set<Int>()
-    /// Send data packets back-to-back and verify the acks afterwards (like the Windows tool, but checked).
-    var pipelined = true
+    /// Back-to-back sending. OFF: the keyboard forwards packets to the LCD module over a UART with no
+    /// flow control, so blasting overruns the module and can leave it desynced (the Fn+8/9/0 view
+    /// keys then stop working until a power cycle). Every block must be ack-gated.
+    var pipelined = false
 
     private func received(_ r: [UInt8]) {
         cond.lock()
@@ -172,12 +174,21 @@ final class LCDDevice: @unchecked Sendable {
             cond.lock(); replies.removeAll(); cond.unlock()
             try write(buf)
             trace("> " + hex(buf.prefix(12)))
-            if waitReply(op: buf[0], offLo: buf[1], timeout: attempt == 0 ? 2.0 : 3.0) { return }
+            switch waitReply(op: buf[0], offLo: buf[1], offHi: buf[2], timeout: attempt == 0 ? 2.0 : 3.0) {
+            case .ready: return
+            case .busy:
+                trace("busy op=\(String(format: "%02x", op)) off=\(offset)")
+                Thread.sleep(forTimeInterval: 0.05)
+            case .timeout: break
+            }
         }
         throw LCDError(message: String(format: "Bàn phím không phản hồi (op 0x%02x, offset %d) — xem ~/Library/Logs/AL80Screen.log", op, offset))
     }
 
-    private func waitReply(op: UInt8, offLo: UInt8, timeout: TimeInterval) -> Bool {
+    enum Ack { case ready, busy, timeout }
+
+    /// Waits for the echo of (op, offset). byte 6 = 0x55 means the module took it; 0x0F means busy.
+    private func waitReply(op: UInt8, offLo: UInt8, offHi: UInt8, timeout: TimeInterval) -> Ack {
         let deadline = Date().addingTimeInterval(timeout)
         cond.lock(); defer { cond.unlock() }
         while true {
@@ -185,9 +196,10 @@ final class LCDDevice: @unchecked Sendable {
                 let r = replies.removeFirst()
                 if verbose { log("< " + hex(r[...])) }
                 traceLocked("< " + hex(r.prefix(12)))
-                if r.count >= 2 && r[0] == op && r[1] == offLo { return true }
+                guard r.count >= 7, r[0] == op, r[1] == offLo, r[2] == offHi else { continue }
+                return r[6] == 0x0F ? .busy : .ready
             }
-            if !cond.wait(until: deadline) { return false }
+            if !cond.wait(until: deadline) { return .timeout }
         }
     }
 
@@ -201,7 +213,7 @@ final class LCDDevice: @unchecked Sendable {
         ringLock.lock()
         ring.append("\(Date().timeIntervalSince1970) \(s)")
         if ring.count > 60 { ring.removeFirst(ring.count - 60) }
-        let isEvent = s.hasPrefix("timeout") || s.hasPrefix("write failed") || s.hasPrefix("pipelined")
+        let isEvent = s.hasPrefix("timeout") || s.hasPrefix("write failed") || s.hasPrefix("pipelined") || s.hasPrefix("busy")
         let dump = isEvent ? ring.joined(separator: "\n") + "\n---\n" : nil
         ringLock.unlock()
         if let dump { appendLog(dump) }
@@ -463,10 +475,14 @@ final class LCDDevice: @unchecked Sendable {
             try send(LCD.opData, LCD.inner(16, 3, [2, t, UInt8(i)]))
             Thread.sleep(forTimeInterval: i % 16 == 0 ? 3.0 : 0.03)
             try send(LCD.opData, hdr17)
-            Thread.sleep(forTimeInterval: 0.01)
-            // Same pacing as the official tool: the whole frame in one message, then 10 ms.
-            try send(LCD.opData, frame)
-            Thread.sleep(forTimeInterval: 0.01)
+            // Mandatory vendor pacing: 1024-byte banks, 30 ms after each, so the module can commit
+            // every bank. Sending a frame in one go overwrites banks and desyncs the module.
+            var off = 0
+            while off < frame.count {
+                try send(LCD.opData, Array(frame[off..<min(off + 1024, frame.count)]))
+                Thread.sleep(forTimeInterval: 0.03)
+                off += 1024
+            }
         }
         progress(frames.count, frames.count)
         try send(LCD.opData, LCD.inner(18, 2, [t, UInt8(frames.count)]))
