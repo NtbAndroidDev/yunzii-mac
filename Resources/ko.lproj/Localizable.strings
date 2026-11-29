@@ -57,7 +57,11 @@
 "96×64 · ≤%@ khung" = "96×64 · ≤%@ 프레임";
 "Gửi gần nhất" = "최근 전송";
 "Pin" = "배터리";
-"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Bàn phím chỉ hiện pin trên trang Home của màn LCD." = "기본 펌웨어는 컴퓨터가 USB로 배터리 잔량을 읽는 것을 허용하지 않습니다(공식 Windows 앱 포함). 배터리는 키보드 LCD 화면의 Home 페이지에만 표시됩니다.";
+"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Nối bàn phím bằng Bluetooth để xem pin ở đây, hoặc xem trên trang Home của màn LCD." = "기본 펌웨어는 컴퓨터가 USB로 배터리 잔량을 읽는 것을 허용하지 않습니다(공식 Windows 앱 포함). 키보드를 Bluetooth로 연결하면 여기에 표시되며, LCD 화면의 Home 페이지에서도 확인할 수 있습니다.";
+"Mức pin" = "배터리 잔량";
+"Đang sạc" = "충전 중";
+"Đang dùng pin" = "배터리 사용 중";
+"Đọc qua Bluetooth. macOS chỉ cập nhật mức pin vài phút một lần; khi cắm dây sẽ không đọc được." = "Bluetooth로 읽습니다. macOS는 몇 분마다 한 번만 갱신하며, 케이블 연결 중에는 읽을 수 없습니다.";
 "Xem pin trên màn bàn phím" = "키보드 화면에서 배터리 확인";
 "Giao thức VIA" = "VIA 프로토콜";
 "Layer" = "레이어";

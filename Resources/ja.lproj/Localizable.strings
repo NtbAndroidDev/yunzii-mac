@@ -57,7 +57,11 @@
 "96×64 · ≤%@ khung" = "96×64 · ≤%@フレーム";
 "Gửi gần nhất" = "最終送信";
 "Pin" = "バッテリー";
-"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Bàn phím chỉ hiện pin trên trang Home của màn LCD." = "純正ファームウェアでは、コンピュータからUSB経由でバッテリー残量を読み取れません（純正Windowsアプリも同様）。バッテリー残量はLCD画面のHomeページにのみ表示されます。";
+"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Nối bàn phím bằng Bluetooth để xem pin ở đây, hoặc xem trên trang Home của màn LCD." = "純正ファームウェアでは、コンピュータからUSB経由でバッテリー残量を読み取れません（純正Windowsアプリも同様）。Bluetoothで接続するとここに表示されます。またはLCD画面のHomeページで確認できます。";
+"Mức pin" = "バッテリー残量";
+"Đang sạc" = "充電中";
+"Đang dùng pin" = "バッテリー駆動";
+"Đọc qua Bluetooth. macOS chỉ cập nhật mức pin vài phút một lần; khi cắm dây sẽ không đọc được." = "Bluetooth経由で読み取ります。macOSは数分おきにしか更新しません。ケーブル接続中は読み取れません。";
 "Xem pin trên màn bàn phím" = "キーボード画面でバッテリーを確認";
 "Giao thức VIA" = "VIAプロトコル";
 "Layer" = "レイヤー";

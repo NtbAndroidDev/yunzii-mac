@@ -57,7 +57,11 @@
 "96×64 · ≤%@ khung" = "96×64 · ≤%@ 帧";
 "Gửi gần nhất" = "最近发送";
 "Pin" = "电池";
-"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Bàn phím chỉ hiện pin trên trang Home của màn LCD." = "原厂固件不允许电脑通过 USB 读取电量（包括官方 Windows 应用）。键盘仅在 LCD 屏幕的 Home 页面显示电量。";
+"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Nối bàn phím bằng Bluetooth để xem pin ở đây, hoặc xem trên trang Home của màn LCD." = "原厂固件不允许电脑通过 USB 读取电量（包括官方 Windows 应用）。请用蓝牙连接键盘以在此查看电量，或在 LCD 屏幕的 Home 页面查看。";
+"Mức pin" = "电量";
+"Đang sạc" = "正在充电";
+"Đang dùng pin" = "使用电池";
+"Đọc qua Bluetooth. macOS chỉ cập nhật mức pin vài phút một lần; khi cắm dây sẽ không đọc được." = "通过蓝牙读取。macOS 每隔几分钟才更新一次电量；插线时无法读取。";
 "Xem pin trên màn bàn phím" = "在键盘屏幕上查看电量";
 "Giao thức VIA" = "VIA 协议";
 "Layer" = "层";

@@ -57,7 +57,11 @@
 "96×64 · ≤%@ khung" = "96×64 · ≤%@ frames";
 "Gửi gần nhất" = "Last Sent";
 "Pin" = "Battery";
-"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Bàn phím chỉ hiện pin trên trang Home của màn LCD." = "The stock firmware doesn’t let computers read the battery level over USB (not even the official Windows app). The keyboard shows the battery only on the Home page of the LCD screen.";
+"Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Nối bàn phím bằng Bluetooth để xem pin ở đây, hoặc xem trên trang Home của màn LCD." = "The stock firmware doesn’t let computers read the battery level over USB (not even the official Windows app). Connect the keyboard over Bluetooth to see the battery here, or check the Home page of the LCD screen.";
+"Mức pin" = "Battery level";
+"Đang sạc" = "Charging";
+"Đang dùng pin" = "On battery";
+"Đọc qua Bluetooth. macOS chỉ cập nhật mức pin vài phút một lần; khi cắm dây sẽ không đọc được." = "Read over Bluetooth. macOS updates the level only every few minutes; it can’t be read while the cable is plugged in.";
 "Xem pin trên màn bàn phím" = "Check the battery on the keyboard screen";
 "Giao thức VIA" = "VIA Protocol";
 "Layer" = "Layers";

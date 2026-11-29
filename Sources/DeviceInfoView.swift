@@ -16,6 +16,7 @@ struct DeviceInfoView: View {
     @State private var testing = true
     @State private var polling = false
     @State private var timer: Timer?
+    @StateObject private var battery = BatteryMonitor()
 
     private var cols: Int { AL80Layout.cols }
 
@@ -23,6 +24,9 @@ struct DeviceInfoView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if watcher.device == nil {
+                    if !battery.batteries.isEmpty {
+                        batteryCard.frame(maxWidth: 420)
+                    }
                     ConnectPrompt(what: L("xem thông tin và thử phím")).frame(minHeight: 400)
                 } else {
                     cards
@@ -31,8 +35,8 @@ struct DeviceInfoView: View {
             }
             .padding(16)
         }
-        .onAppear { load(); startPolling() }
-        .onDisappear(perform: stopPolling)
+        .onAppear { load(); startPolling(); battery.start() }
+        .onDisappear { stopPolling(); battery.stop() }
         .onChange(of: watcher.device?.locationID) { _ in info = nil; labels = []; tested = []; load() }
     }
 
@@ -58,16 +62,7 @@ struct DeviceInfoView: View {
                     row(L("Gửi gần nhất"), "—")
                 }
             }
-            card(L("Pin"), "battery.75percent") {
-                Text(L("Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Bàn phím chỉ hiện pin trên trang Home của màn LCD."))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button { model.switchPage(.home, device: watcher.device) } label: {
-                    Label(L("Xem pin trên màn bàn phím"), systemImage: "rectangle.portrait.on.rectangle.portrait")
-                }
-                .controlSize(.small)
-                .disabled(model.busy)
-            }
+            batteryCard
             card("Firmware QMK / VIA", "cpu") {
                 row(L("Giao thức VIA"), info.map { "v\($0.viaProtocol)" } ?? "—")
                 row(L("Layer"), info.map { "\($0.layers)" } ?? "—")
@@ -97,9 +92,45 @@ struct DeviceInfoView: View {
                 row(L("Preset"), "\(store.profiles.count)")
                 row(L("Lịch đổi ảnh"), L("\(store.schedules.filter(\.enabled).count) đang bật"))
                 HStack {
-                    Button(L("Làm mới")) { load() }.controlSize(.small)
+                    Button(L("Làm mới")) { load(); battery.refresh() }.controlSize(.small)
                     if let error { Text(error).font(.caption2).foregroundStyle(.red).lineLimit(1) }
                 }
+            }
+        }
+    }
+
+    private var batteryCard: some View {
+        card(L("Pin"), battery.batteries.first.map(BatteryMonitor.symbol) ?? "battery.75percent") {
+            if battery.batteries.isEmpty {
+                Text(L("Firmware gốc không cho máy tính đọc mức pin qua USB (kể cả app Windows chính hãng). Nối bàn phím bằng Bluetooth để xem pin ở đây, hoặc xem trên trang Home của màn LCD."))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(battery.batteries) { b in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(battery.batteries.count > 1 ? b.name : L("Mức pin")).foregroundStyle(.secondary)
+                            Spacer()
+                            if b.charging { Image(systemName: "bolt.fill").foregroundStyle(.green) }
+                            Text("\(b.percent)%").monospacedDigit().fontWeight(.semibold)
+                                .foregroundStyle(b.percent <= 20 && !b.charging ? Color.red : Color.primary)
+                        }
+                        .font(.callout)
+                        ProgressView(value: Double(b.percent), total: 100)
+                            .tint(b.percent <= 20 && !b.charging ? .red : .green)
+                    }
+                }
+                row(L("Trạng thái"), battery.batteries.contains(where: \.charging) ? L("Đang sạc") : L("Đang dùng pin"))
+                Text(L("Đọc qua Bluetooth. macOS chỉ cập nhật mức pin vài phút một lần; khi cắm dây sẽ không đọc được."))
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if watcher.device != nil {
+                Button { model.switchPage(.home, device: watcher.device) } label: {
+                    Label(L("Xem pin trên màn bàn phím"), systemImage: "rectangle.portrait.on.rectangle.portrait")
+                }
+                .controlSize(.small)
+                .disabled(model.busy)
             }
         }
     }
